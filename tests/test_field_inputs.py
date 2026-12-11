@@ -38,6 +38,20 @@ class TestAzimuth(unittest.TestCase):
             azimuth_correction(8.0, 500000.0, 4000000.0, crs), -8.0, delta=0.01
         )
 
+    def test_correction_adds_declination_and_convergence_off_the_meridian(self):
+        crs = QgsCoordinateReferenceSystem("EPSG:32654")  # central meridian 141 E
+        from geol_route_mapper.ui.main_dock import GeolRouteMapperDockWidget as Dock
+
+        east_x, east_y = Dock._latlon_to_xy(None, 36.0, 143.0, crs)
+        west_x, west_y = Dock._latlon_to_xy(None, 36.0, 139.0, crs)
+        # magnetic -> true: subtract the west declination; true -> grid: add convergence
+        self.assertAlmostEqual(
+            azimuth_correction(8.0, east_x, east_y, crs), -8.0 - 1.18, delta=0.05
+        )
+        self.assertAlmostEqual(
+            azimuth_correction(8.0, west_x, west_y, crs), -8.0 + 1.18, delta=0.05
+        )
+
     def test_correction_rotates_strikes_and_keeps_the_original(self):
         params = {"outcrop_attitudes": [[0, 0, 0, 5.0, 30.0]]}
         result = corrected_params("curved", params, -8.0)
