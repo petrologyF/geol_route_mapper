@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Choose a processing rectangle by dragging, typing corners, or the map view."""
+"""Choose a processing range by drawing, typing corners, or the map view."""
 
 from qgis.core import (
     Qgis,
@@ -43,11 +43,28 @@ class RangeSelector(QgsCollapsibleGroupBox):
         self.iface = iface
         self.crs_provider = crs_provider
         self.extent = None
+        self.polygon = None
+        self.polygon_crs = None
+        self.allow_polygon = False
 
         layout = QVBoxLayout(self)
         row = QHBoxLayout()
+        self.shape_label = QLabel("描画形状:", self)
+        self.shape_combo = QComboBox(self)
+        self.shape_combo.addItem("矩形", "rectangle")
+        self.shape_combo.addItem("自由ポリゴン", "polygon")
+        self.shape_combo.setVisible(False)
+        self.shape_label.setVisible(False)
+        self.draw_button = QPushButton("地図上で範囲を指定", self)
+        self.draw_button.setToolTip(
+            "矩形: 地図上で左ボタンを押し、対角までドラッグして離します。"
+            "自由ポリゴン: 頂点をクリックして追加し、右クリックで確定します。"
+        )
+        self.draw_button.clicked.connect(lambda: self.pickRequested.emit(self))
+        row.addWidget(self.shape_label)
+        row.addWidget(self.shape_combo)
+        row.addWidget(self.draw_button)
         for text, slot in (
-            ("ドラッグ", lambda: self.pickRequested.emit(self)),
             ("表示範囲", self.use_canvas_extent),
             ("全域", lambda: self.set_extent(None)),
         ):
@@ -79,12 +96,40 @@ class RangeSelector(QgsCollapsibleGroupBox):
             self.fields[first].editingFinished.connect(
                 lambda a=first, b=second: self._split(a, b)
             )
+            self.fields[first].editingFinished.connect(self._clear_polygon_for_manual_edit)
+            self.fields[second].editingFinished.connect(self._clear_polygon_for_manual_edit)
         layout.addLayout(grid)
         apply = QPushButton("数値の範囲を適用", self)
         apply.clicked.connect(self.apply_numbers)
         layout.addWidget(apply)
         self._show_title()
         self.setCollapsed(True)
+
+    def set_polygon_enabled(self, enabled=True):
+        """Allow choosing a free polygon as the map-drawn range."""
+        self.allow_polygon = bool(enabled)
+        self.shape_combo.setVisible(self.allow_polygon)
+        self.shape_label.setVisible(self.allow_polygon)
+        if self.allow_polygon:
+            try:
+                self.shape_combo.currentIndexChanged.disconnect(self._on_draw_mode_changed)
+            except TypeError:
+                pass
+            self.shape_combo.currentIndexChanged.connect(self._on_draw_mode_changed)
+
+    def _on_draw_mode_changed(self, *_):
+        if self.polygon is not None and self.draw_mode != "polygon":
+            self.set_extent(self.extent)
+
+    def _clear_polygon_for_manual_edit(self):
+        if self.polygon is not None:
+            self.set_extent(self.extent)
+
+    @property
+    def draw_mode(self):
+        if self.allow_polygon:
+            return self.shape_combo.currentData()
+        return "rectangle"
 
     def _split(self, first, second):
         pair = split_pair(self.fields[first].text())
@@ -163,24 +208,49 @@ class RangeSelector(QgsCollapsibleGroupBox):
             values = (r.xMinimum(), r.yMinimum(), r.xMaximum(), r.yMaximum())
             texts = [f"{v:.1f}" for v in values]
         for edit, text in zip(self.fields, texts):
+            edit.blockSignals(True)
             edit.setText(text)
+            edit.blockSignals(False)
 
     def _show_title(self):
         state = "全域" if self.extent is None else "指定あり"
         self.setTitle(f"{self.base_title}: {state}")
 
     def set_extent(self, extent):
+        self.polygon = None
+        self.polygon_crs = None
         self.extent = extent
+        self._update_extent_display()
+
+    def set_polygon(self, geometry, authid):
+        """Set a drawn polygon and retain its bounding extent for shared range UI."""
+        self.polygon = geometry.clone()
+        self.polygon_crs = authid
+        self.extent = (geometry.boundingBox(), authid)
+        self._update_extent_display()
+
+    def processing_geometry(self):
+        """Return the actual polygon or a polygon made from the selected extent."""
+        if self.polygon is not None:
+            return self.polygon.clone(), self.polygon_crs
+        if self.extent is None:
+            return None, None
+        rect, authid = self.extent
+        return QgsGeometry.fromRect(rect), authid
+
+    def _update_extent_display(self):
         self._show_title()
         self.changed.emit()
         self._fill_fields()
+        extent = self.extent
         if extent is None:
             self.label.setText("DEM 全域")
             return
         crs = self.crs_provider()
         if crs is not None and QgsCoordinateReferenceSystem(extent[1]).isValid():
             r = self._converted(crs)
-            self.label.setText(f"指定範囲: 約 {r.width():.0f} × {r.height():.0f} m")
+            shape = "（自由ポリゴン）" if self.polygon is not None else ""
+            self.label.setText(f"指定範囲: 約 {r.width():.0f} × {r.height():.0f} m{shape}")
         else:
             self.label.setText(
                 f"指定範囲: {extent[0].width():.6g} × {extent[0].height():.6g} ({extent[1]})"

@@ -14,6 +14,8 @@
 ### 実装済み機能（MVP）
 - **Tab 1: ベースマップ生成** (`core/basemap_generator.py`)
   - 地理座標系 DEM の最寄り WGS 84 UTM 投影座標系への自動再投影（`ensure_projected_dem()`）
+  - 処理範囲を地図上で矩形または自由ポリゴンとして描画し、DEM と取得道路を同じ形状で切り抜く
+  - 出力レイヤ名の接頭辞と保存先フォルダを任意指定し、等高線の主曲線・計曲線の色を個別設定
   - 等高線生成（`gdal:contour` + `QgsRuleBasedRenderer` による計曲線/主曲線スタイル）
   - 陰影起伏ラスタ生成（`gdal:hillshade`、不透明度 40%）
   - 沢・水系抽出（GRASS `r.fill.dir` → `r.watershed` → `r.to.vect`）
@@ -44,6 +46,9 @@
   - WHEN 地理座標系（度単位）の DEM を入力してベースマップ生成を実行する THEN システムは `gdal:warpreproject` で最寄りの WGS 84 UTM 投影座標系へ自動再投影してから処理を行う
   - WHEN ベースマップ生成が完了する THEN レイヤツリーに `Basemap` グループが 1 つ登録される
   - WHEN Overpass API がタイムアウト（15 秒）または失敗する THEN ユーザーへ警告を表示し、ローカル道路ファイル（GeoJSON/GML/GPKG）選択フォールバックを呼び出す
+  - WHEN 地図上で矩形または自由ポリゴンを描いて指定する THEN DEM と道路は図形の内側に切り抜かれ、自由ポリゴンでは外側の DEM セルを NoData とする
+  - WHEN 出力名または保存先を指定して生成する THEN 指定値をレイヤ名とファイル名・保存場所へ反映し、等高線2種の色は別々に適用する
+  - WHEN プロジェクト設定を保存して再度開く THEN 範囲形状・描画モード・出力名・保存先が復元される
 - 検証方法:
   - 手動確認: QGIS Desktop 実機で実 DEM を用いて `Basemap` グループとオフラインフォールバックを確認（未実施・`TASKS.md` 管理）
   - 自動テスト: `tests/test_structure_modeler.py` の `test_consecutive_geographic_dem_reprojection_no_lock` で連続 UTM 再投影を検証

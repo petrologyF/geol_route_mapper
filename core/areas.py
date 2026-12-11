@@ -28,18 +28,20 @@ def _write(shared, areas):
 
 
 def list_areas():
-    """``[(name, shared, [xmin, ymin, xmax, ymax], crs authid)]``, project first."""
+    """Return named areas, including optional polygon WKT, project entries first."""
     return [
-        (name, shared, area["extent"], area["crs"])
+        (name, shared, area["extent"], area["crs"], area.get("polygon_wkt"))
         for shared in (False, True)
         for name, area in sorted(_read(shared).items())
     ]
 
 
-def save_area(name, extent, authid, shared=False):
+def save_area(name, extent, authid, shared=False, polygon_wkt=None):
     """Add or replace the area ``name``."""
     areas = _read(shared)
     areas[name] = {"extent": [float(v) for v in extent], "crs": authid}
+    if polygon_wkt:
+        areas[name]["polygon_wkt"] = polygon_wkt
     _write(shared, areas)
 
 

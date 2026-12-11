@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import MagicMock, patch
 
-from qgis.core import QgsProject, QgsRasterLayer, QgsRectangle
+from qgis.core import QgsGeometry, QgsPointXY, QgsProject, QgsRasterLayer, QgsRectangle
 from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QSettings
 
@@ -55,6 +55,22 @@ class TestAreaLibrary(unittest.TestCase):
         self.assertEqual(self.dock.area_combo.currentIndex(), -1)
         areas.remove_area("camp", shared=True)
         self.assertEqual(areas.list_areas(), [])
+
+    def test_named_area_keeps_polygon_geometry(self):
+        polygon = QgsGeometry.fromPolygonXY(
+            [[QgsPointXY(1, 2), QgsPointXY(3, 2), QgsPointXY(2, 4), QgsPointXY(1, 2)]]
+        )
+        self.dock.add_area(
+            "triangle",
+            (polygon.boundingBox(), "EPSG:6676"),
+            shared=False,
+            polygon=polygon,
+        )
+        self.assertTrue(all(s.polygon.equals(polygon) for s in self.dock._selectors()))
+        self.assertTrue(QgsProject.instance().write(os.path.join(self.folder, "polygon.qgz")))
+        QgsProject.instance().clear()
+        self.assertTrue(QgsProject.instance().read(os.path.join(self.folder, "polygon.qgz")))
+        self.assertTrue(self.dock.bm_range.polygon.equals(polygon))
 
 
 class TestRoadsAndSpeed(unittest.TestCase):

@@ -22,6 +22,7 @@ from geol_route_mapper.core.attitude import (
 from geol_route_mapper.core.basemap_generator import (
     CONTOUR_COLOURS,
     apply_line_style,
+    apply_contour_colours,
     create_basemap_groups,
     style_contour_layer,
 )
@@ -95,6 +96,32 @@ class TestDock(unittest.TestCase):
         self.dock.bm_contour_colour.setCurrentIndex(0)
         self.dock._restore_inputs()
         self.assertEqual(self.dock.bm_contour_colour.currentText(), "茶")
+
+    def test_contour_classes_accept_independent_colours(self):
+        contours = QgsVectorLayer(
+            "LineString?crs=EPSG:6676&field=ELEV:double", "Survey — Contours_10m", "memory"
+        )
+        style_contour_layer(contours)
+        create_basemap_groups(contours)
+        apply_contour_colours("#ff0000", "#0000ff")
+        rules = contours.renderer().rootRule().children()
+        self.assertEqual(
+            [rule.symbol().color().name() for rule in rules], ["#ff0000", "#0000ff"]
+        )
+        self.assertEqual(
+            contours.labeling().rootRule().children()[0].settings().format().color().name(),
+            "#ff0000",
+        )
+
+    def test_basemap_output_controls_are_project_persisted(self):
+        self.dock.bm_output_name.setText("Survey A")
+        self.dock.bm_output_dir.setText("C:/maps")
+        self.dock._save_inputs()
+        self.dock.bm_output_name.clear()
+        self.dock.bm_output_dir.clear()
+        self.dock._restore_inputs()
+        self.assertEqual(self.dock.bm_output_name.text(), "Survey A")
+        self.assertEqual(self.dock.bm_output_dir.text(), "C:/maps")
 
     def test_model_range_can_follow_the_basemap(self):
         QgsProject.instance().writeEntry(

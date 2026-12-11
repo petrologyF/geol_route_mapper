@@ -4,6 +4,7 @@
 import json
 
 from qgis.core import QgsProject, QgsRectangle
+from qgis.core import QgsGeometry
 from qgis.gui import QgsMapCanvas, QgsVertexMarker
 from qgis.PyQt.QtCore import QEvent, Qt
 from qgis.PyQt.QtGui import QColor, QKeySequence
@@ -13,6 +14,7 @@ from qgis.PyQt.QtWidgets import (
     QDoubleSpinBox,
     QHBoxLayout,
     QLabel,
+    QLineEdit,
     QPushButton,
     QTableWidgetItem,
     QVBoxLayout,
@@ -47,6 +49,8 @@ SAVED_WIDGETS = (
     "bm_index_interval",
     "bm_label_mode",
     "bm_contour_colour",
+    "bm_output_name",
+    "bm_output_dir",
     "bm_stream_threshold",
     "bm_stream_min_slope",
     "bm_add_hillshade",
@@ -109,9 +113,18 @@ class FieldInputMixin:
         self._defaults = self._widget_values(SAVED_WIDGETS + RESET_WIDGETS)
         for name in SAVED_WIDGETS:
             widget = getattr(self, name)
-            signal = getattr(widget, "toggled", None) or getattr(
-                widget, "valueChanged", None
-            ) or widget.currentIndexChanged
+            signal = None
+            for signal_name in (
+                "toggled",
+                "valueChanged",
+                "currentIndexChanged",
+                "textChanged",
+            ):
+                signal = getattr(widget, signal_name, None)
+                if signal is not None:
+                    break
+            if signal is None:
+                continue
             signal.connect(self._on_input_edited)
         for selector in self._selectors():
             selector.changed.connect(self._on_input_edited)
@@ -159,6 +172,8 @@ class FieldInputMixin:
             widget = getattr(self, name)
             if isinstance(widget, QComboBox):
                 values[name] = widget.currentText() if widget.isEditable() else widget.currentIndex()
+            elif isinstance(widget, QLineEdit):
+                values[name] = widget.text()
             elif hasattr(widget, "isChecked"):
                 values[name] = widget.isChecked()
             else:
@@ -173,6 +188,8 @@ class FieldInputMixin:
                     widget.setCurrentText(value)
                 else:
                     widget.setCurrentIndex(value)
+            elif isinstance(widget, QLineEdit):
+                widget.setText(value)
             elif name == "st_radio_planar":
                 (self.st_radio_planar if value else self.st_radio_curved).setChecked(True)
             elif hasattr(widget, "isChecked"):
@@ -184,13 +201,18 @@ class FieldInputMixin:
         return [
             None
             if s.extent is None
-            else [
-                s.extent[0].xMinimum(),
-                s.extent[0].yMinimum(),
-                s.extent[0].xMaximum(),
-                s.extent[0].yMaximum(),
-                s.extent[1],
-            ]
+            else {
+                "extent": [
+                    s.extent[0].xMinimum(),
+                    s.extent[0].yMinimum(),
+                    s.extent[0].xMaximum(),
+                    s.extent[0].yMaximum(),
+                    s.extent[1],
+                ],
+                "polygon_wkt": s.polygon.asWkt() if s.polygon is not None else None,
+                "polygon_crs": s.polygon_crs,
+                "draw_mode": s.draw_mode,
+            }
             for s in self._selectors()
         ]
 
@@ -198,9 +220,24 @@ class FieldInputMixin:
         self._applying_area = True  # keep the selected area name
         try:
             for selector, item in zip(self._selectors(), ranges):
+                if item is None:
+                    selector.set_extent(None)
+                    continue
+                # Older project state stored the extent as a flat list.
+                if isinstance(item, list):
+                    selector.set_extent((QgsRectangle(*item[:4]), item[4]))
+                    continue
+                extent = item.get("extent")
                 selector.set_extent(
-                    None if item is None else (QgsRectangle(*item[:4]), item[4])
+                    None if extent is None else (QgsRectangle(*extent[:4]), extent[4])
                 )
+                if item.get("polygon_wkt") and item.get("polygon_crs"):
+                    geometry = QgsGeometry.fromWkt(item["polygon_wkt"])
+                    if not geometry.isNull() and not geometry.isEmpty():
+                        selector.set_polygon(geometry, item["polygon_crs"])
+                mode_index = selector.shape_combo.findData(item.get("draw_mode"))
+                if mode_index >= 0:
+                    selector.shape_combo.setCurrentIndex(mode_index)
         finally:
             self._applying_area = False
 

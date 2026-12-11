@@ -39,7 +39,7 @@ geol_route_mapper/
 - 置いてはいけないファイル: `tests/`, `dist/`, `.git/`, `__pycache__/`, `.pytest_cache/`, `.gitignore`, `reinstall.*` は `reinstall.ps1` の配布 ZIP 作成時に除外される（注: `docs/` は現在 `$ExcludeDirs` に含まれていないため、配布 ZIP へ含めたくない場合は `reinstall.ps1` の更新が必要）。
 
 ## 4. データフロー
-- **ベースマップ生成**: DEM → `ensure_projected_dem()` (必要時 `gdal:warpreproject`) → `generate_contours()` (`gdal:contour`) / `extract_streams()` (`r.fill.dir` → `r.watershed` → `r.to.vect`) / `generate_hillshade()` (`gdal:hillshade`) / `fetch_osm_roads()` (Overpass API またはローカルファイル) → `create_basemap_groups()` で `Basemap` グループへ登録。
+- **ベースマップ生成**: DEM → `ensure_projected_dem()` (必要時 `gdal:warpreproject`) → 指定範囲の切り抜き（矩形/自由ポリゴン） → `generate_contours()` (`gdal:contour`) / `extract_streams()` (`r.fill.dir` → `r.watershed` → `r.to.vect`) / `generate_hillshade()` (`gdal:hillshade`) / `fetch_osm_roads()` (Overpass API またはローカルファイル、範囲指定時は同じ形状で切り抜き) → `create_basemap_groups()` で `Basemap` グループへ登録。
 - **構造モデリング**: DEM + 露頭パラメータ → 平面 (`create_planar_stratum_raster`) または曲面 (`create_dip_constrained_stratum_raster` / `create_curved_stratum_raster`) により $Z_{\text{stratum}}$ GeoTIFF 生成 → `compute_delta_z_raster()` ($\Delta Z = Z_{\text{terrain}} - Z_{\text{stratum}}$) → `extract_stratum_contours_and_boundary()` (`gdal:contour` + `-fl 0`) → `register_hypothesis_group()` (`Trial_NN_<model name>`) → `save_trial_json()` (`geol_trials/trial_NN.json`)。
 - **アプリ出力**: レイヤツリーから可視レイヤを走査 → ベクタは `_clone_with_style_attributes()` でメモリ複製し `QgsVectorFileWriter.writeAsVectorFormatV3()` で `EPSG:4326` 出力 / MBTiles は `native:tilesxyzmbtiles`（または `qgis:tilesxyzmbtiles`）を実行。
 

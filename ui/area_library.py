@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """One survey area selector above the tabs, applied to every range."""
 
-from qgis.core import Qgis, QgsRectangle
+from qgis.core import Qgis, QgsCoordinateReferenceSystem, QgsRectangle
 from qgis.PyQt.QtWidgets import (
     QComboBox,
     QHBoxLayout,
@@ -50,8 +50,11 @@ class AreaLibraryMixin:
         combo = self.area_combo
         combo.clear()
         combo.addItem(WHOLE, None)
-        for name, shared, extent, authid in list_areas():
-            combo.addItem(f"{name}（共有）" if shared else name, (name, shared, extent, authid))
+        for name, shared, extent, authid, polygon_wkt in list_areas():
+            combo.addItem(
+                f"{name}（共有）" if shared else name,
+                (name, shared, extent, authid, polygon_wkt),
+            )
         if select is not None:
             combo.setCurrentIndex(combo.findText(select))
 
@@ -65,9 +68,13 @@ class AreaLibraryMixin:
         self._applying_area = True
         try:
             for selector in self._selectors():
-                selector.set_extent(
-                    None if data is None else (QgsRectangle(*data[2]), data[3])
-                )
+                selector.set_extent(None if data is None else (QgsRectangle(*data[2]), data[3]))
+                if data is not None and data[4]:
+                    from qgis.core import QgsGeometry
+
+                    geometry = QgsGeometry.fromWkt(data[4])
+                    if not geometry.isNull() and not geometry.isEmpty():
+                        selector.set_polygon(geometry, data[3])
         finally:
             self._applying_area = False
 
@@ -78,29 +85,33 @@ class AreaLibraryMixin:
             self.area_combo.setCurrentIndex(index)
             self._apply_area(index)
 
-    def _current_extent(self):
-        """The visible tab's range, else the map view, as ``(rect, authid)``."""
-        selected = self._selectors()[max(0, self.tabs.currentIndex())].extent
-        if selected is not None:
-            return selected
-        canvas = self.iface.mapCanvas()
-        return canvas.extent(), crs_text(canvas.mapSettings().destinationCrs())
-
-    def add_area(self, name, extent, shared):
+    def add_area(self, name, extent, shared, polygon=None):
         rect, authid = extent
         corners = (rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum())
-        save_area(name, corners, authid, shared)
+        save_area(name, corners, authid, shared, polygon.asWkt() if polygon else None)
         label = f"{name}（共有）" if shared else name
         self._reload_areas()
         self._select_area(label)
 
     def _on_add_area(self):
-        rect, authid = self._current_extent()
-        if rect.isEmpty() or not authid:
-            notify_user(
-                self.iface, "GeolRouteMapper", "登録する範囲がありません。", level=Qgis.Warning
-            )
+        selector = self._selectors()[max(0, self.tabs.currentIndex())]
+        shape, accepted = QInputDialog.getItem(
+            self, "調査範囲の登録", "地図上で描く形状:", ("矩形", "自由ポリゴン"), 0, False
+        )
+        if not accepted:
             return
+        selector.shape_combo.setCurrentIndex(selector.shape_combo.findData(
+            "polygon" if shape == "自由ポリゴン" else "rectangle"
+        ))
+        self._area_register_selector = selector
+        self._start_rect_pick(selector)
+
+    def _complete_area_registration(self, selector):
+        self._area_register_selector = None
+        if selector.extent is None:
+            return
+        rect, authid = selector.extent
+        polygon = selector.polygon.clone() if selector.polygon is not None else None
         name, accepted = QInputDialog.getText(self, "調査範囲の登録", "名前:")
         name = name.strip()
         if not (accepted and name):
@@ -109,7 +120,7 @@ class AreaLibraryMixin:
             self, "調査範囲の登録", "保存先:", SCOPES, 0, False
         )
         if accepted:
-            self.add_area(name, (rect, authid), scope == SCOPES[1])
+            self.add_area(name, (rect, authid), scope == SCOPES[1], polygon=polygon)
 
     def _on_remove_area(self):
         data = self.area_combo.currentData()

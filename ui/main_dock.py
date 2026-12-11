@@ -7,6 +7,7 @@ import os
 import shutil
 import tempfile
 
+import processing
 from qgis.PyQt.QtCore import QSettings, Qt
 from qgis.PyQt.QtGui import QColor, QIcon, QPixmap
 from qgis.PyQt.QtWidgets import (
@@ -14,6 +15,7 @@ from qgis.PyQt.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QColorDialog,
     QDockWidget,
     QDoubleSpinBox,
     QFileDialog,
@@ -45,6 +47,8 @@ from qgis.core import (
     Qgis,
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
+    QgsFeature,
+    QgsGeometry,
     QgsMapLayerProxyModel,
     QgsPointXY,
     QgsProject,
@@ -63,7 +67,7 @@ from ..core.basemap_generator import (
     DEFAULT_LINE_OPACITY,
     CONTOUR_COLOURS,
     LINE_PRESETS,
-    apply_contour_colour,
+    apply_contour_colours,
     apply_line_style,
     create_basemap_groups,
     area_ha_to_cells,
@@ -153,7 +157,7 @@ from ..core.utils import (
     notify_user,
 )
 from .guide import DemGuideDialog
-from .map_tools import RectangleTool
+from .map_tools import PolygonTool, RectangleTool
 from .profile_dialog import ProfileDialog
 from .extra_tools import (
     LABEL_KEY,
@@ -306,6 +310,9 @@ class GeolRouteMapperDockWidget(
         self._rect_tool = None
         self._rect_prev_tool = None
         self._rect_target = None  # RangeSelector receiving the dragged rectangle
+        self._polygon_tool = None
+        self._polygon_prev_tool = None
+        self._polygon_target = None
         self._syncing_strike = False
         self._line_xy = None  # drawn structure contour for the planar mode
         self._line_crs = None
@@ -480,7 +487,11 @@ class GeolRouteMapperDockWidget(
         ranges = {
             name: None
             if selector.extent is None
-            else [selector.extent[0].toString(), selector.extent[1]]
+            else {
+                "extent": [selector.extent[0].toString(), selector.extent[1]],
+                "polygon_wkt": selector.polygon.asWkt() if selector.polygon else None,
+                "polygon_crs": selector.polygon_crs,
+            }
             for name, selector in (
                 ("basemap", self.bm_range),
                 ("model", self.rg_range),
@@ -546,7 +557,9 @@ class GeolRouteMapperDockWidget(
         # Step 1: Primary data & extent
         src_box = QGroupBox("1. 対象範囲・データ取得", tab)
         src_form = QFormLayout(src_box)
-        self.bm_range = self._make_range("生成する範囲", self.bm_dem_combo, src_box)
+        self.bm_range = self._make_range(
+            "生成する範囲", self.bm_dem_combo, src_box, allow_polygon=True
+        )
         src_form.addRow(self.bm_range)
 
         self.bm_extract_streams = QCheckBox("沢を抽出する", src_box)
@@ -593,9 +606,23 @@ class GeolRouteMapperDockWidget(
         for name, colour in CONTOUR_COLOURS.items():
             swatch = QPixmap(14, 14)
             swatch.fill(QColor(colour))
-            self.bm_contour_colour.addItem(QIcon(swatch), name)
+            self.bm_contour_colour.addItem(QIcon(swatch), name, name)
+        self.bm_contour_colour.addItem("自由設定", "custom")
         self.bm_contour_colour.currentIndexChanged.connect(self._apply_contour_colour)
-        param_form.addRow("等高線の色:", self.bm_contour_colour)
+        param_form.addRow("色プリセット:", self.bm_contour_colour)
+        self._bm_index_colour = QColor(next(iter(CONTOUR_COLOURS.values())))
+        self._bm_intermediate_colour = QColor(next(iter(CONTOUR_COLOURS.values())))
+        self.bm_index_colour_btn = QPushButton("色を選択", param_box)
+        self.bm_index_colour_btn.clicked.connect(
+            lambda: self._choose_contour_colour("index")
+        )
+        param_form.addRow("計曲線の色:", self.bm_index_colour_btn)
+        self.bm_intermediate_colour_btn = QPushButton("色を選択", param_box)
+        self.bm_intermediate_colour_btn.clicked.connect(
+            lambda: self._choose_contour_colour("intermediate")
+        )
+        param_form.addRow("主曲線の色:", self.bm_intermediate_colour_btn)
+        self._update_contour_colour_buttons()
 
         self.bm_stream_threshold = QDoubleSpinBox(param_box)
         self.bm_stream_threshold.setRange(0.1, 10000.0)
@@ -642,8 +669,26 @@ class GeolRouteMapperDockWidget(
         self.bm_line_opacity.valueChanged.connect(self._apply_line_style)
         vbox.addWidget(param_box)
 
-        # Step 3: Next step shortcut
-        next_box = QGroupBox("3. エクスポート", tab)
+        output_box = QGroupBox("3. 出力設定", tab)
+        output_form = QFormLayout(output_box)
+        self.bm_output_name = QLineEdit(output_box)
+        self.bm_output_name.setPlaceholderText("空欄：既定のレイヤ名とファイル名")
+        self.bm_output_name.setToolTip(
+            "入力した名前を各レイヤ名とGeoPackage/陰影起伏ファイル名の先頭に付けます。"
+        )
+        output_form.addRow("出力名（任意）:", self.bm_output_name)
+        output_dir_row = QHBoxLayout()
+        self.bm_output_dir = QLineEdit(outputs_dir(default_trials_dir()), output_box)
+        self.bm_output_dir.setToolTip("生成レイヤとファイルを保存するフォルダです。")
+        output_dir_row.addWidget(self.bm_output_dir, 1)
+        self.bm_output_dir_btn = QPushButton("参照…", output_box)
+        self.bm_output_dir_btn.clicked.connect(self._choose_basemap_output_dir)
+        output_dir_row.addWidget(self.bm_output_dir_btn)
+        output_form.addRow("保存先:", output_dir_row)
+        vbox.addWidget(output_box)
+
+        # Step 4: Next step shortcut
+        next_box = QGroupBox("4. エクスポート", tab)
         next_layout = QVBoxLayout(next_box)
         self.bm_to_export_btn = QPushButton("出力タブへ移動", next_box)
         self.bm_to_export_btn.setToolTip("調査前の最短出力として、タブ 3 の出力セクションへ移動します。")
@@ -670,8 +715,52 @@ class GeolRouteMapperDockWidget(
 
     def _apply_contour_colour(self, *_):
         # Loading a project must not repaint its layers: they keep their own style.
+        if getattr(self, "_restoring", False):
+            return
+        preset = self.bm_contour_colour.currentData()
+        if preset in CONTOUR_COLOURS:
+            self._bm_index_colour = QColor(CONTOUR_COLOURS[preset])
+            self._bm_intermediate_colour = QColor(CONTOUR_COLOURS[preset])
+            self._update_contour_colour_buttons()
+        apply_contour_colours(
+            self._bm_index_colour, self._bm_intermediate_colour
+        )
+
+    def _update_contour_colour_buttons(self):
+        for button, colour in (
+            (self.bm_index_colour_btn, self._bm_index_colour),
+            (self.bm_intermediate_colour_btn, self._bm_intermediate_colour),
+        ):
+            foreground = "#000000" if colour.lightness() > 140 else "#FFFFFF"
+            button.setText(colour.name().upper())
+            button.setStyleSheet(
+                f"QPushButton {{ background-color: {colour.name()}; color: {foreground}; }}"
+            )
+
+    def _choose_contour_colour(self, contour_type):
+        attribute = (
+            "_bm_index_colour" if contour_type == "index" else "_bm_intermediate_colour"
+        )
+        current = getattr(self, attribute)
+        colour = QColorDialog.getColor(current, self, "等高線の色を選択")
+        if not colour.isValid():
+            return
+        setattr(self, attribute, colour)
+        custom_index = self.bm_contour_colour.findData("custom")
+        if custom_index >= 0:
+            self.bm_contour_colour.setCurrentIndex(custom_index)
+        self._update_contour_colour_buttons()
         if not getattr(self, "_restoring", False):
-            apply_contour_colour(self.bm_contour_colour.currentText())
+            apply_contour_colours(self._bm_index_colour, self._bm_intermediate_colour)
+
+    def _choose_basemap_output_dir(self):
+        folder = QFileDialog.getExistingDirectory(
+            self,
+            "ベースマップの保存先を選択",
+            self.bm_output_dir.text().strip() or outputs_dir(default_trials_dir()),
+        )
+        if folder:
+            self.bm_output_dir.setText(folder)
 
     def _remember_basemap_extent(self, proj_dem):
         rect = proj_dem.extent()
@@ -727,9 +816,11 @@ class GeolRouteMapperDockWidget(
     def _trials_dir(self):
         return trials_dir(default_trials_dir())
 
-    def _unsaved_note(self):
+    def _unsaved_note(self, folder=None):
         if QgsProject.instance().fileName():
             return ""
+        if folder:
+            return f"（プロジェクト未保存。保存先: {folder}）"
         return "（プロジェクト未保存のため、結果はプラグインの保存フォルダに置きました）"
 
     def _project_dir(self):
@@ -746,18 +837,32 @@ class GeolRouteMapperDockWidget(
         try:
             proj_dem = ensure_projected_dem(dem, iface=self.iface)
             if self.bm_range.extent is not None:
-                proj_dem = self._clip_layer(proj_dem, self.bm_range.extent)
+                proj_dem = self._clip_layer(proj_dem, self.bm_range)
             c_interval = self.bm_contour_interval.value()
             i_interval = self.bm_index_interval.value()
             label_mode = self.bm_label_mode.currentData()
-            folder = outputs_dir(default_trials_dir())
+            folder = self.bm_output_dir.text().strip() or outputs_dir(default_trials_dir())
             os.makedirs(folder, exist_ok=True)
+            prefix = "".join(
+                "_" if char in '\\/:*?"<>|' else char
+                for char in self.bm_output_name.text().strip()
+            ).strip()
+            file_stem = prefix or "basemap"
+
+            def named_layer(layer):
+                if layer is not None and prefix:
+                    layer.setName(f"{prefix} — {layer.name()}")
+                return layer
+
             contours = generate_contours(
                 proj_dem,
                 interval=c_interval,
                 index_interval=i_interval,
                 label_mode=label_mode,
+                index_colour=self._bm_index_colour.name(),
+                intermediate_colour=self._bm_intermediate_colour.name(),
             )
+            named_layer(contours)
             clock.lap("等高線")
             streams = None
             stream_error = ""
@@ -773,16 +878,22 @@ class GeolRouteMapperDockWidget(
                 except Exception as exc:  # the rest of the basemap is still useful
                     log_error("Stream extraction failed", exc)
                     stream_error = f"沢は抽出できませんでした: {exc} "
+                named_layer(streams)
             clock.lap("沢")
             hillshade = (
                 generate_hillshade(
                     proj_dem,
                     opacity=0.40,
-                    output_path=unused_path(folder, "hillshade", ".tif"),
+                    output_path=unused_path(
+                        folder,
+                        f"{prefix}_hillshade" if prefix else "hillshade",
+                        ".tif",
+                    ),
                 )
                 if self.bm_add_hillshade.isChecked()
                 else None
             )
+            named_layer(hillshade)
             clock.lap("陰影起伏")
             roads = None
             if self.bm_fetch_roads.isChecked():
@@ -794,10 +905,24 @@ class GeolRouteMapperDockWidget(
                     gsi_fallback=True,
                     prefer_gsi=self.bm_road_source.currentData() == "gsi",
                 )
+                if roads is not None and self.bm_range.extent is not None:
+                    try:
+                        roads = self._clip_vector_to_range(
+                            roads,
+                            self.bm_range,
+                            proj_dem.crs(),
+                        )
+                    except Exception as exc:
+                        log_error("Road clipping to survey range failed", exc)
+                        roads = None
+                        stream_error += "道路を指定範囲で切り抜けませんでした。"
+                named_layer(roads)
             clock.lap("道路")
             saved = {
                 layer.name(): layer
-                for layer in persist_layers([contours, streams, roads], folder, "basemap")
+                for layer in persist_layers(
+                    [contours, streams, roads], folder, file_stem
+                )
             }
             contours, streams, roads = (
                 None if layer is None else saved.get(layer.name())
@@ -821,7 +946,7 @@ class GeolRouteMapperDockWidget(
                 + stream_error
                 + ("" if roads is not None or not self.bm_fetch_roads.isChecked() else "（道路なし）")
                 + f"（{clock.text()}）"
-                + self._unsaved_note(),
+                + self._unsaved_note(folder),
                 level=Qgis.Warning if stream_error else Qgis.Success,
                 duration=10,
             )
@@ -1088,13 +1213,14 @@ class GeolRouteMapperDockWidget(
         box.setCollapsed(True)
         return outer
 
-    def _make_range(self, title, dem_combo, parent):
+    def _make_range(self, title, dem_combo, parent, allow_polygon=False):
         selector = RangeSelector(
             title,
             self.iface,
             lambda: self._projected_crs(dem_combo.currentLayer()),
             parent,
         )
+        selector.set_polygon_enabled(allow_polygon)
         selector.pickRequested.connect(self._start_rect_pick)
         dem_combo.layerChanged.connect(lambda *_: selector.set_extent(selector.extent))
         return selector
@@ -1107,39 +1233,146 @@ class GeolRouteMapperDockWidget(
     def _set_extent(self, extent):
         self.rg_range.set_extent(extent)
 
-    def _clip_layer(self, proj_dem, extent):
-        """Temporary DEM layer cut to ``(rect, authid)``."""
-        rect, authid = extent
-        rect = QgsCoordinateTransform(
-            QgsCoordinateReferenceSystem(authid), proj_dem.crs(), QgsProject.instance()
-        ).transformBoundingBox(rect)
-        path = os.path.join(tempfile.mkdtemp(prefix="geol_clip_"), "dem_clip.tif")
-        clip_dem_to_extent(
-            proj_dem.source(),
-            [rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum()],
-            path,
+    def _polygon_mask_layer(self, geometry, crs):
+        """Create a temporary QGIS polygon layer for raster/vector clipping."""
+        layer_type = "MultiPolygon" if geometry.isMultipart() else "Polygon"
+        mask = QgsVectorLayer(
+            f"{layer_type}?crs={crs.authid()}", "Basemap clip area", "memory"
         )
-        layer = QgsRasterLayer(path, f"{proj_dem.name()}_clip")
+        if not mask.isValid():
+            raise RuntimeError("調査範囲ポリゴンを作成できません。")
+        feature = QgsFeature(mask.fields())
+        feature.setGeometry(geometry)
+        added, _ = mask.dataProvider().addFeatures([feature])
+        if not added:
+            raise RuntimeError("調査範囲ポリゴンを読み込めません。")
+        mask.updateExtents()
+        return mask
+
+    def _clip_layer(self, proj_dem, selector):
+        """Cut a projected DEM to the selected rectangle or exact polygon."""
+        if selector.polygon is not None:
+            geometry = selector.polygon.clone()
+            geometry.transform(
+                QgsCoordinateTransform(
+                    QgsCoordinateReferenceSystem(selector.polygon_crs),
+                    proj_dem.crs(),
+                    QgsProject.instance(),
+                )
+            )
+            mask = self._polygon_mask_layer(geometry, proj_dem.crs())
+            path = os.path.join(tempfile.mkdtemp(prefix="geol_clip_"), "dem_clip.tif")
+            result = processing.run(
+                "gdal:cliprasterbymasklayer",
+                {
+                    "INPUT": proj_dem.source(),
+                    "MASK": mask,
+                    "SOURCE_CRS": None,
+                    "TARGET_CRS": None,
+                    "NODATA": None,
+                    "ALPHA_BAND": False,
+                    "CROP_TO_CUTLINE": True,
+                    "KEEP_RESOLUTION": True,
+                    "SET_RESOLUTION": False,
+                    "X_RESOLUTION": None,
+                    "Y_RESOLUTION": None,
+                    "MULTITHREADING": False,
+                    "OPTIONS": "",
+                    "DATA_TYPE": 0,
+                    "EXTRA": "",
+                    "OUTPUT": path,
+                },
+            )
+            output_path = result["OUTPUT"]
+        else:
+            rect, authid = selector.extent
+            rect = QgsCoordinateTransform(
+                QgsCoordinateReferenceSystem(authid),
+                proj_dem.crs(),
+                QgsProject.instance(),
+            ).transformBoundingBox(rect)
+            output_path = os.path.join(
+                tempfile.mkdtemp(prefix="geol_clip_"), "dem_clip.tif"
+            )
+            clip_dem_to_extent(
+                proj_dem.source(),
+                [rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum()],
+                output_path,
+            )
+        layer = QgsRasterLayer(output_path, f"{proj_dem.name()}_clip")
         if not layer.isValid():
             raise RuntimeError("切り抜いた DEM を読み込めません。")
         return layer
 
+    def _clip_vector_to_range(self, vector_layer, selector, target_crs):
+        """Clip a vector layer to the selected rectangle or polygon."""
+        geometry, source_authid = selector.processing_geometry()
+        if geometry is None:
+            return vector_layer
+        geometry.transform(
+            QgsCoordinateTransform(
+                QgsCoordinateReferenceSystem(source_authid),
+                target_crs,
+                QgsProject.instance(),
+            )
+        )
+        mask = self._polygon_mask_layer(geometry, target_crs)
+        path = os.path.join(
+            tempfile.mkdtemp(prefix="geol_basemap_clip_"), "layer_clip.gpkg"
+        )
+        result = processing.run(
+            "native:clip",
+            {"INPUT": vector_layer, "OVERLAY": mask, "OUTPUT": path},
+        )
+        clipped = QgsVectorLayer(result["OUTPUT"], vector_layer.name(), "ogr")
+        if not clipped.isValid():
+            raise RuntimeError("指定範囲でベクタを切り抜けません。")
+        return clipped
+
     def _start_rect_pick(self, selector=None):
+        if selector is not None and selector.draw_mode == "polygon":
+            self._start_polygon_pick(selector)
+            return
         self._finish_point_pick()
         self._finish_section_pick()
         self._finish_rect_pick()
+        self._finish_polygon_pick()
         self._rect_target = selector or self.rg_range
         canvas = self.iface.mapCanvas()
         self._rect_prev_tool = canvas.mapTool()
         self._rect_tool = RectangleTool(canvas)
         self._rect_tool.selected.connect(self._on_rect_selected)
-        self._rect_tool.cancelled.connect(self._finish_rect_pick)
+        self._rect_tool.cancelled.connect(self._cancel_area_registration)
         canvas.setMapTool(self._rect_tool)
 
     def _on_rect_selected(self, rect):
         crs = self.iface.mapCanvas().mapSettings().destinationCrs()
         self._rect_target.set_extent((QgsRectangle(rect), crs_text(crs)))
+        area_selector = getattr(self, "_area_register_selector", None)
         self._finish_rect_pick()
+        if area_selector is not None:
+            self._complete_area_registration(area_selector)
+
+    def _start_polygon_pick(self, selector):
+        self._finish_point_pick()
+        self._finish_section_pick()
+        self._finish_rect_pick()
+        self._finish_polygon_pick()
+        self._polygon_target = selector
+        canvas = self.iface.mapCanvas()
+        self._polygon_prev_tool = canvas.mapTool()
+        self._polygon_tool = PolygonTool(canvas)
+        self._polygon_tool.selected.connect(self._on_polygon_selected)
+        self._polygon_tool.cancelled.connect(self._cancel_area_registration)
+        canvas.setMapTool(self._polygon_tool)
+
+    def _on_polygon_selected(self, geometry):
+        crs = self.iface.mapCanvas().mapSettings().destinationCrs()
+        self._polygon_target.set_polygon(geometry, crs_text(crs))
+        area_selector = getattr(self, "_area_register_selector", None)
+        self._finish_polygon_pick()
+        if area_selector is not None:
+            self._complete_area_registration(area_selector)
 
     def _finish_rect_pick(self):
         tool, self._rect_tool = self._rect_tool, None
@@ -1152,6 +1385,24 @@ class GeolRouteMapperDockWidget(
                 canvas.setMapTool(self._rect_prev_tool)
             else:
                 canvas.unsetMapTool(tool)
+
+    def _finish_polygon_pick(self):
+        tool, self._polygon_tool = self._polygon_tool, None
+        self._polygon_target = None
+        if tool is None:
+            return
+        canvas = self.iface.mapCanvas()
+        tool.clear()
+        if canvas.mapTool() == tool:
+            if self._polygon_prev_tool is not None:
+                canvas.setMapTool(self._polygon_prev_tool)
+            else:
+                canvas.unsetMapTool(tool)
+
+    def _cancel_area_registration(self):
+        self._area_register_selector = None
+        self._finish_rect_pick()
+        self._finish_polygon_pick()
 
     def _build_profile_box(self, parent):
         box = self._collapsible("断面プロファイル", parent)

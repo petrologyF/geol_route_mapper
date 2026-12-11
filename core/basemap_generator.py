@@ -99,6 +99,7 @@ def apply_contour_labels(
     field_name="ELEV",
     mode=LABEL_INDEX,
     repeat_distance_mm=CONTOUR_LABEL_REPEAT_MM,
+    label_colour="#000000",
 ):
     """Label contours with their elevation, repeated along each line.
 
@@ -122,7 +123,7 @@ def apply_contour_labels(
 
     text_format = QgsTextFormat()
     text_format.setSize(8.0)
-    text_format.setColor(QColor("#000000"))
+    text_format.setColor(QColor(label_colour))
     text_format.setBuffer(buffer)
 
     settings = QgsPalLayerSettings()
@@ -164,6 +165,8 @@ def style_contour_layer(
     index_interval=50.0,
     field_name="ELEV",
     label_mode=LABEL_INDEX,
+    index_colour="#000000",
+    intermediate_colour="#000000",
 ):
     """Apply QgsRuleBasedRenderer to distinguish index and intermediate contours.
 
@@ -176,7 +179,7 @@ def style_contour_layer(
     root_rule = QgsRuleBasedRenderer.Rule(None)
 
     index_sym = QgsLineSymbol.createSimple(
-        {"color": "#000000", "width": "0.55", "line_style": "solid"}
+        {"color": QColor(index_colour).name(), "width": "0.55", "line_style": "solid"}
     )
     index_rule = QgsRuleBasedRenderer.Rule(index_sym)
     index_rule.setLabel(f"Index contour ({index_interval:g} m)")
@@ -184,7 +187,7 @@ def style_contour_layer(
     root_rule.appendChild(index_rule)
 
     inter_sym = QgsLineSymbol.createSimple(
-        {"color": "#000000", "width": "0.22", "line_style": "solid"}
+        {"color": QColor(intermediate_colour).name(), "width": "0.22", "line_style": "solid"}
     )
     inter_rule = QgsRuleBasedRenderer.Rule(inter_sym)
     inter_rule.setLabel("Intermediate contour")
@@ -197,6 +200,7 @@ def style_contour_layer(
         index_interval=index_interval,
         field_name=field_name,
         mode=label_mode,
+        label_colour=QColor(index_colour).name(),
     )
     contour_layer.triggerRepaint()
 
@@ -221,6 +225,8 @@ def generate_contours(
     output_path=None,
     field_name="ELEV",
     label_mode=LABEL_INDEX,
+    index_colour="#000000",
+    intermediate_colour="#000000",
 ):
     """Generate styled contour lines from a DEM into a physical GeoPackage via gdal:contour.
 
@@ -270,6 +276,8 @@ def generate_contours(
         index_interval=index_interval,
         field_name=field_name,
         label_mode=label_mode,
+        index_colour=index_colour,
+        intermediate_colour=intermediate_colour,
     )
     return layer
 
@@ -842,9 +850,9 @@ def apply_line_style(preset, opacity, project=None):
         layer = node.layer()
         if layer is None:
             continue
-        if layer.name().startswith("Streams"):
+        if _basemap_layer_role(layer.name()) == "Streams":
             colour = stream_colour
-        elif layer.name().startswith("Roads"):
+        elif _basemap_layer_role(layer.name()) == "Roads":
             colour = road_colour
         else:
             continue
@@ -857,18 +865,28 @@ def apply_line_style(preset, opacity, project=None):
     return changed
 
 
-def apply_contour_colour(name, project=None):
-    """Recolour the basemap's contour lines and elevation labels in place."""
-    colour = QColor(CONTOUR_COLOURS[name])
+def _basemap_layer_role(layer_name):
+    """Return the known basemap role from default or user-prefixed layer names."""
+    for role in ("Contours", "Streams", "Roads"):
+        if layer_name.startswith(role) or f" — {role}" in layer_name:
+            return role
+    return None
+
+
+def apply_contour_colours(index_colour, intermediate_colour, project=None):
+    """Recolour index/intermediate contours and their labels independently."""
+    index_colour = QColor(index_colour)
+    intermediate_colour = QColor(intermediate_colour)
     group = (project or QgsProject.instance()).layerTreeRoot().findGroup(BASEMAP_GROUP_NAME)
     if group is None:
         return
     for node in group.findLayers():
         layer = node.layer()
-        if layer is None or not layer.name().startswith("Contours"):
+        if layer is None or _basemap_layer_role(layer.name()) != "Contours":
             continue
         renderer = layer.renderer().clone()
         for rule in renderer.rootRule().children():
+            colour = index_colour if rule.label().startswith("Index contour") else intermediate_colour
             rule.symbol().setColor(colour)
         layer.setRenderer(renderer)
         if layer.labeling() is not None:
@@ -876,7 +894,13 @@ def apply_contour_colour(name, project=None):
             for rule in labeling.rootRule().children():
                 settings = rule.settings()
                 text_format = settings.format()
-                text_format.setColor(colour)
+                text_format.setColor(index_colour)
                 settings.setFormat(text_format)
             layer.setLabeling(labeling)
         layer.triggerRepaint()
+
+
+def apply_contour_colour(name, project=None):
+    """Apply one named preset to both contour classes (backward-compatible API)."""
+    colour = CONTOUR_COLOURS[name]
+    apply_contour_colours(colour, colour, project=project)

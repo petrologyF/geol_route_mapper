@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_coordinates_and_trials as coords  # noqa: E402  (starts QGIS)
 
-from qgis.core import QgsProject, QgsRectangle  # noqa: E402
+from qgis.core import QgsGeometry, QgsPointXY, QgsProject, QgsRectangle  # noqa: E402
 
 
 class TestRange(unittest.TestCase):
@@ -80,6 +80,99 @@ class TestRange(unittest.TestCase):
             # Two DEM cells (10 m) of margin are kept around the rectangle.
             self.assertGreaterEqual(extent.xMinimum(), -43821, layer.name())
             self.assertLessEqual(extent.xMaximum(), -43479, layer.name())
+
+    def test_basemap_range_can_be_drawn_as_polygon(self):
+        _, dock = self._dock()
+        selector = dock.bm_range
+        self.assertTrue(selector.allow_polygon)
+        self.assertTrue(selector.shape_label.isVisible())
+        self.assertTrue(selector.shape_combo.isVisible())
+        self.assertEqual(selector.shape_combo.itemText(0), "矩形")
+        self.assertEqual(selector.shape_combo.itemData(0), "rectangle")
+        self.assertEqual(selector.draw_mode, "rectangle")
+        selector.shape_combo.setCurrentIndex(selector.shape_combo.findData("polygon"))
+        polygon = QgsGeometry.fromPolygonXY(
+            [[
+                QgsPointXY(-43800, 27700),
+                QgsPointXY(-43500, 27700),
+                QgsPointXY(-43750, 28000),
+                QgsPointXY(-43800, 27700),
+            ]]
+        )
+        selector.set_polygon(polygon, "EPSG:6676")
+        geometry, authid = selector.processing_geometry()
+        self.assertEqual(authid, "EPSG:6676")
+        self.assertTrue(geometry.equals(polygon))
+        self.assertIsNotNone(selector.extent)
+        self.assertIn("自由ポリゴン", selector.label.text())
+
+        # Switching back to rectangle clears the stale polygon mask.
+        selector.shape_combo.setCurrentIndex(selector.shape_combo.findData("rectangle"))
+        self.assertIsNone(selector.polygon)
+        geometry, _ = selector.processing_geometry()
+        self.assertEqual(geometry.area(), selector.extent[0].area())
+
+    def test_polygon_clip_is_used_for_dem(self):
+        from geol_route_mapper.ui import main_dock
+
+        _, dock = self._dock()
+        selector = dock.bm_range
+        polygon = QgsGeometry.fromPolygonXY(
+            [[
+                QgsPointXY(-43800, 27700),
+                QgsPointXY(-43500, 27700),
+                QgsPointXY(-43750, 28000),
+                QgsPointXY(-43800, 27700),
+            ]]
+        )
+        selector.set_polygon(polygon, "EPSG:6676")
+        expected = os.path.join(self.tmp, "polygon_clip.tif")
+        with patch.object(
+            main_dock.processing,
+            "run",
+            return_value={"OUTPUT": expected},
+        ) as run:
+            with patch.object(main_dock, "QgsRasterLayer") as raster_layer:
+                raster_layer.return_value.isValid.return_value = True
+                dock._clip_layer(self.dem, selector)
+        self.assertEqual(run.call_args.args[0], "gdal:cliprasterbymasklayer")
+        self.assertEqual(run.call_args.args[1]["MASK"].featureCount(), 1)
+
+    def test_polygon_range_is_saved_with_project_inputs(self):
+        from geol_route_mapper.ui import main_dock
+
+        _, dock = self._dock()
+        selector = dock.bm_range
+        geometry = QgsGeometry.fromPolygonXY(
+            [[
+                QgsPointXY(-43800, 27700),
+                QgsPointXY(-43500, 27700),
+                QgsPointXY(-43750, 28000),
+                QgsPointXY(-43800, 27700),
+            ]]
+        )
+        selector.set_polygon(geometry, "EPSG:6676")
+        dock._save_inputs()
+        selector.set_extent(None)
+        dock._restore_inputs()
+        self.assertIsNotNone(selector.polygon)
+        self.assertTrue(selector.polygon.equals(geometry))
+
+    def test_manual_range_edit_clears_polygon_selection(self):
+        _, dock = self._dock()
+        selector = dock.bm_range
+        geometry = QgsGeometry.fromPolygonXY(
+            [[
+                QgsPointXY(-43800, 27700),
+                QgsPointXY(-43500, 27700),
+                QgsPointXY(-43750, 28000),
+                QgsPointXY(-43800, 27700),
+            ]]
+        )
+        selector.set_polygon(geometry, "EPSG:6676")
+        selector.fields[0].setText("-43810")
+        selector.fields[0].editingFinished.emit()
+        self.assertIsNone(selector.polygon)
 
 
 if __name__ == "__main__":
