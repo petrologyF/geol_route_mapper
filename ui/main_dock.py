@@ -154,8 +154,11 @@ class GeolRouteMapperDockWidget(
         structure_column.addWidget(self._build_structure_tab())
         self.st_status = QLabel(structure_page)
         self.st_status.setWordWrap(True)
-        self.st_status.setContentsMargins(8, 0, 8, 0)
-        structure_column.addWidget(self.st_status)
+        mark_status(self.st_status)  # the same framed state line as the warning under the tabs
+        status_row = QHBoxLayout()
+        status_row.setContentsMargins(8, 0, 8, 0)
+        status_row.addWidget(self.st_status)
+        structure_column.addLayout(status_row)
         structure_column.addLayout(self._build_run_row(structure_page))
         self.tabs.addTab(structure_page, "2. 地質モデル")
         export_scroll = QScrollArea()
