@@ -4,7 +4,7 @@
 import os
 import sys
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_coordinates_and_trials as coords  # noqa: E402  (starts QGIS)
@@ -275,17 +275,21 @@ class TestPolygonTool(unittest.TestCase):
         self.assertEqual(got, [])
 
 
-class TestSelectorDestroyed(unittest.TestCase):
-    def test_destroying_the_widget_raises_nothing(self):
-        from qgis.PyQt import sip
+class TestRangeFrames(unittest.TestCase):
+    setUp = coords.TestDockLatLon.setUp
+    _dock = TestPolygonRange._dock
 
-        from geol_route_mapper.ui.range_selector import RangeSelector
+    def test_frames_are_removed_before_the_panel_goes(self):
+        _, dock = self._dock()
+        for selector in (dock.bm_range, dock.ex_range):
+            selector.set_extent((QgsRectangle(-43800, 27700, -43500, 28000), "EPSG:6676"))
+        bands = [s._frame["band"] for s in (dock.bm_range, dock.ex_range)]
 
-        errors = []
-        widget = RangeSelector("range", MagicMock(), lambda: None)
-        with patch.object(sys, "excepthook", lambda kind, value, _: errors.append(f"{kind.__name__}: {value}")):
-            sip.delete(widget)
-        self.assertEqual(errors, [])
+        dock._remove_range_frames()
+
+        items = dock.iface.mapCanvas().scene().items()
+        for band in bands:
+            self.assertNotIn(band, items)
 
 
 if __name__ == "__main__":

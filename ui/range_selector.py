@@ -58,18 +58,6 @@ def _remove_band(holder):
             pass
 
 
-def _band_remover(holder):
-    """A ``destroyed`` slot that holds ``holder`` only, not the widget.
-
-    A plain closure: a lambda with a keyword-only default raised TypeError on the Linux CI.
-    """
-
-    def _cleanup(*_args):
-        _remove_band(holder)
-
-    return _cleanup
-
-
 class RangeSelector(QWidget):
     """``extent`` is ``(QgsRectangle, crs authid)``, or None for the whole DEM.
 
@@ -90,8 +78,7 @@ class RangeSelector(QWidget):
         self.crs_provider = crs_provider
         self.extent = None
         self.polygon = None
-        self._frame = {}  # canvas and band; also used when this widget is destroyed
-        self.destroyed.connect(_band_remover(self._frame))
+        self._frame = {}  # canvas and band
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -214,6 +201,14 @@ class RangeSelector(QWidget):
         self._show_frame()
         self.changed.emit()
 
+    def remove_frame(self):
+        """Take the frame off the map; the owner calls this before the widget goes away.
+
+        Not done from ``destroyed``: that signal can fire during garbage collection, where
+        calling back into Python crashes.
+        """
+        _remove_band(self._frame)
+
     def set_polygon(self, geometry, authid):
         """Use a drawn polygon: the range becomes its bounding box, the polygon is kept."""
         bbox = QgsRectangle(geometry.boundingBox())
@@ -242,6 +237,10 @@ class RectanglePickMixin:
             lambda *_: selector.set_extent(selector.extent, selector.polygon)
         )
         return selector
+
+    def _remove_range_frames(self):
+        for selector in self.findChildren(RangeSelector):
+            selector.remove_frame()
 
     def _start_rect_pick(self, selector=None):
         self._end_pick()
