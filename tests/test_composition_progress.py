@@ -66,7 +66,9 @@ class TestProgress(tc.CompositionCase):
             self.dock.run_composition_for(self.dem, smoothness="local", progress=lambda done, total, text: done < 2)
         self.assertIsNone(self.project.layerTreeRoot().findGroup("Composite_02"))
         self.assertEqual(len(self.project.mapLayers()), layers)
-        self.assertEqual((sorted(os.listdir(self.out)), work_dirs()), (files_before, dirs_before))
+        self.assertEqual(sorted(os.listdir(self.out)), files_before)
+        # only new folders count: a run also sweeps away stale ones left by earlier runs
+        self.assertEqual(work_dirs() - dirs_before, set())
         self.assertEqual(sorted(n for n in os.listdir(self.dock._trials_dir()) if n.startswith("composition_")) if os.path.isdir(self.dock._trials_dir()) else [], [])
 
     def test_any_failure_while_drawing_leaves_no_group_layers_or_temp_folder(self):
@@ -83,7 +85,7 @@ class TestProgress(tc.CompositionCase):
         with no_dialogs(), patch.object(composition, "_contact_layers", second_fails):
             result = self.api.run_stratigraphy_model(dem="FoldDEM", smoothness="local")
         self.assertEqual((result["ok"], result["error_code"]), (False, "failed"))
-        self.assertEqual((work_dirs(), len(self.project.mapLayers())), (before, self.layers_before))
+        self.assertEqual((work_dirs() - before, len(self.project.mapLayers())), (set(), self.layers_before))
         self.assertIsNone(self.project.layerTreeRoot().findGroup("Composite_01"))
 
     def test_a_record_that_cannot_be_saved_is_a_warning_not_a_failure(self):
