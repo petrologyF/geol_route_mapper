@@ -89,14 +89,14 @@ class TestTab2Characterization(unittest.TestCase):
 
     def test_the_import_panel_opens_and_closes_with_its_button(self):
         dock = self._dock()
-        self.assertEqual(dock.im_toggle_btn.text(), "データから読込 ▸")
+        self.assertEqual((dock.im_toggle_btn.text(), dock.im_toggle_btn.isChecked()), ("データから読込", False))
         dock.im_toggle_btn.click()
         self.assertFalse(dock.im_panel.isHidden())
-        self.assertEqual(dock.im_toggle_btn.text(), "データから読込 ▾")
+        self.assertEqual((dock.im_toggle_btn.text(), dock.im_toggle_btn.isChecked()), ("データから読込", True))
         self.assertEqual([b.title() for b in dock.findChildren(QgsCollapsibleGroupBox) if b.title() == "データから読込"], [])
         dock.im_toggle_btn.click()
         self.assertTrue(dock.im_panel.isHidden())
-        self.assertEqual(dock.im_toggle_btn.text(), "データから読込 ▸")
+        self.assertEqual((dock.im_toggle_btn.text(), dock.im_toggle_btn.isChecked()), ("データから読込", False))
 
     def test_the_detail_title_shows_the_declination_and_the_interval(self):
         dock = self._dock()

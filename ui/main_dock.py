@@ -34,7 +34,7 @@ from .tab_model import ModelTabMixin
 from .tab_model_layout import ModelLayoutMixin
 from .common import _style_primary
 from .composition_panel import CompositionMixin
-from .theme import apply_theme, mark_status
+from .theme import apply_theme, compact, mark_status
 
 
 
@@ -146,16 +146,7 @@ class GeolRouteMapperDockWidget(
         self.bm_run_btn = QPushButton("ベースマップを生成")
         _style_primary(self.bm_run_btn)
         self.bm_run_btn.clicked.connect(self._on_generate_basemap)
-        basemap_page = QWidget()
-        basemap_column = QVBoxLayout(basemap_page)
-        basemap_column.setContentsMargins(0, 0, 0, 8)
-        basemap_column.setSpacing(8)
-        basemap_column.addWidget(basemap_scroll)
-        run_row = QHBoxLayout()
-        run_row.setContentsMargins(8, 0, 8, 0)
-        run_row.addWidget(self.bm_run_btn)
-        basemap_column.addLayout(run_row)
-        self.tabs.addTab(basemap_page, "1. ベースマップ")
+        self.tabs.addTab(self._action_page(basemap_scroll, self.bm_run_btn), "1. 地図・DEM")
         structure_page = QWidget()
         structure_column = QVBoxLayout(structure_page)
         structure_column.setContentsMargins(0, 0, 0, 8)
@@ -166,11 +157,11 @@ class GeolRouteMapperDockWidget(
         self.st_status.setContentsMargins(8, 0, 8, 0)
         structure_column.addWidget(self.st_status)
         structure_column.addLayout(self._build_run_row(structure_page))
-        self.tabs.addTab(structure_page, "2. 地層モデル")
+        self.tabs.addTab(structure_page, "2. 地質モデル")
         export_scroll = QScrollArea()
         export_scroll.setWidgetResizable(True)
         export_scroll.setWidget(self._build_export_tab())
-        self.tabs.addTab(export_scroll, "3. 出力")
+        self.tabs.addTab(self._action_page(export_scroll, self.ex_run_btn), "3. 出力・印刷")
         self.tabs.currentChanged.connect(self._on_tab_changed)
 
         layout.addWidget(self.tabs)
@@ -186,8 +177,23 @@ class GeolRouteMapperDockWidget(
         for form in container.findChildren(QFormLayout):
             form.setRowWrapPolicy(QFormLayout.WrapLongRows)
         apply_theme(container)
+        compact(container)
         self.setWidget(container)
         self._exclude_own_points()
+
+    @staticmethod
+    def _action_page(scroll, button):
+        """A tab page: the settings scroll, the main action stays at the bottom."""
+        page = QWidget()
+        column = QVBoxLayout(page)
+        column.setContentsMargins(0, 0, 0, 8)
+        column.setSpacing(8)
+        column.addWidget(scroll)
+        row = QHBoxLayout()
+        row.setContentsMargins(8, 0, 8, 0)
+        row.addWidget(button)
+        column.addLayout(row)
+        return page
 
     @staticmethod
     def _is_dem(layer):

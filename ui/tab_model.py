@@ -140,7 +140,7 @@ class ModelTabMixin:
         self.st_hyp_tree.currentItemChanged.connect(self._on_hypothesis_selected)
         layout.addWidget(self.st_hyp_tree)
 
-        actions = QHBoxLayout()
+        actions = QVBoxLayout()  # stacked: three in a row are too wide for a narrow dock
         for text, callback in (
             ("重ねて表示", self._on_compare_hypotheses),
             ("名前を付ける", self._on_label_hypothesis),
@@ -166,7 +166,7 @@ class ModelTabMixin:
         self.cv_method_panel.setVisible(index == 1)
 
     def _build_run_row(self, parent):
-        row = QHBoxLayout()
+        row = QVBoxLayout()  # stacked: side by side the two set the width of the whole dock
         row.setContentsMargins(8, 0, 8, 0)
         row.setSpacing(8)
         self.st_run_btn = QPushButton("地層等高線・境界線を作図", parent)
@@ -174,7 +174,7 @@ class ModelTabMixin:
         self.st_run_btn.clicked.connect(self._on_run_structure_model)
         self.st_load_json_btn = QPushButton("JSON から再描画", parent)
         self.st_load_json_btn.clicked.connect(self._on_load_trial_json)
-        row.addWidget(self.st_run_btn, 1)
+        row.addWidget(self.st_run_btn)
         row.addWidget(self.st_load_json_btn)
         return row
 

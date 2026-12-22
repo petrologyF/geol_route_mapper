@@ -57,6 +57,12 @@ class BasemapTabMixin:
         vbox = QVBoxLayout(tab)
         vbox.setSpacing(8)
 
+        # Place for survey-area settings (design not decided yet); empty and hidden until then.
+        self.survey_area_slot = QWidget(tab)
+        QVBoxLayout(self.survey_area_slot).setContentsMargins(0, 0, 0, 0)
+        self.survey_area_slot.hide()
+        vbox.addWidget(self.survey_area_slot)
+
         # Step 1: Primary data & extent
         src_box = QGroupBox("1. 対象範囲・データ取得", tab)
         src_form = QFormLayout(src_box)
@@ -76,7 +82,7 @@ class BasemapTabMixin:
         QgsProject.instance().layersRemoved.connect(self._refresh_extra_dems)
         self.bm_dem_combo.layerChanged.connect(self._refresh_extra_dems)
 
-        self.bm_fill_nodata = QCheckBox("DEM の空白（NoData）を補間して埋める", src_box)
+        self.bm_fill_nodata = QCheckBox("空白（NoData）を補間して埋める", src_box)
         self.bm_fill_nodata.setToolTip(
             "欠損セルを周囲の標高で補間します。内陸の小さな欠損向けです。\n"
             "海岸線やデータ外縁の NoData も、最大検索距離の分だけ埋まります（海が陸の値になる）。\n"

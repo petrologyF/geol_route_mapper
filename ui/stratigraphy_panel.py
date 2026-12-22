@@ -107,10 +107,8 @@ class StratigraphyPanelMixin:
             "composition_NN.json を選び、その層序・露頭・設定のとおりに Composite_NN グループを描き直します。露頭表は変えません。"
         )
         self.st_recompose_btn.clicked.connect(self._on_reload_composition_clicked)
-        compose_row = QHBoxLayout()
-        compose_row.addWidget(self.st_compose_btn, 1)
-        compose_row.addWidget(self.st_recompose_btn)
-        layout.addLayout(compose_row)
+        layout.addWidget(self.st_compose_btn)  # stacked: side by side they are too wide
+        layout.addWidget(self.st_recompose_btn)
 
         self._strat = strat.load_from_project(QgsProject.instance())
         self._strat_busy = False

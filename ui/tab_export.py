@@ -8,6 +8,7 @@ from qgis.PyQt.QtWidgets import (
     QMessageBox,
     QFileDialog,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
     QHBoxLayout,
     QLabel,
@@ -184,6 +185,9 @@ class ExportTabMixin:
         mark_hint(self.ex_credit_reminder)
         vbox.addWidget(self.ex_credit_reminder)
         vbox.addStretch(1)
+        # The main action sits under the scroll area, like on the other tabs (main_dock places it).
+        self.ex_run_btn = QPushButton()
+        _style_primary(self.ex_run_btn)
         self._connect_export_signals()
         self._on_format_changed()
         QTimer.singleShot(0, self._on_format_changed)  # again once the theme has set the fonts
@@ -197,16 +201,16 @@ class ExportTabMixin:
         self.ex_layer_list.setMinimumHeight(140)
         self.ex_layer_list.setMaximumHeight(220)
         layout.addWidget(self.ex_layer_list)
-        row = QHBoxLayout()
-        for text, action in (
+        row = QGridLayout()  # two by two, so that the dock can stay narrow
+        for index, (text, action) in enumerate((
             ("ベースマップ", lambda: self._check_export_groups(("Basemap",))),
             ("表示中の試行", self._check_visible_trials),
             ("全表示中", self._check_visible_layers),
             ("全解除", lambda: self._check_export_groups(())),
-        ):
+        )):
             button = QPushButton(text, box)
             button.clicked.connect(lambda _=False, a=action: a())
-            row.addWidget(button)
+            row.addWidget(button, index // 2, index % 2)
         layout.addLayout(row)
         self.ex_summary = QLabel(box)
         layout.addWidget(self.ex_summary)
@@ -235,9 +239,6 @@ class ExportTabMixin:
         self.ex_pages.addWidget(self._build_mbtiles_page())
         self.ex_pages.addWidget(self._build_print_page())
         layout.addWidget(self.ex_pages)
-        self.ex_run_btn = QPushButton(box)
-        _style_primary(self.ex_run_btn)
-        layout.addWidget(self.ex_run_btn)
         return box
 
     def _build_vector_page(self):

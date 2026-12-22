@@ -70,7 +70,7 @@ class TestGeolRouteMapperAPI(unittest.TestCase):
         self.assertIn("dem_layers", state)
 
     def test_set_tab_and_dem(self):
-        self.assertEqual(self.api.set_tab(1)["tab"], "2. 地層モデル")
+        self.assertEqual(self.api.set_tab(1)["tab"], "2. 地質モデル")
         dem_path = os.path.join(self.tmp.name, "dem.tif")
         _write_dem(dem_path)
         dem = QgsRasterLayer(dem_path, "TestDEM")

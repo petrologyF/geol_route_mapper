@@ -9,24 +9,27 @@ from qgis.PyQt.QtWidgets import (
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
-    QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSizePolicy,
     QTableWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
+from qgis.PyQt.QtCore import Qt
 from qgis.gui import QgsCollapsibleGroupBox
 
 from .common import COORD_LATLON, COORD_PROJECTED, _shrinkable
 from .outcrop_table import COL_ENABLED, COL_LABEL
-from .theme import mark_hint
+from .theme import DISCLOSURE_NAME, mark_hint
 
-IMPORT_CLOSED, IMPORT_OPEN = "データから読込 ▸", "データから読込 ▾"
+IMPORT_TEXT = "データから読込"
 
 
 class ModelLayoutMixin:
@@ -63,20 +66,26 @@ class ModelLayoutMixin:
         """Two entrances side by side: click on the map, or read from data (opens a panel)."""
         box = QGroupBox("1. 露頭データ", parent)
         column = QVBoxLayout(box)
-        row = QHBoxLayout()
-        row.addWidget(self._build_pick_button(box), 1)
-        self.im_toggle_btn = QPushButton(IMPORT_CLOSED, box)
+        column.addWidget(self._build_pick_button(box))
+        self.im_toggle_btn = QToolButton(box)
+        self.im_toggle_btn.setObjectName(DISCLOSURE_NAME)
+        self.im_toggle_btn.setText(IMPORT_TEXT)
+        self.im_toggle_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.im_toggle_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._set_disclosure_icon(False)
         self.im_toggle_btn.setCheckable(True)
         self.im_toggle_btn.setToolTip("QGIS の点レイヤ・ファイル・GeoTrail から、露頭を表に読み込みます。")
         self.im_toggle_btn.toggled.connect(self._toggle_import_panel)
-        row.addWidget(self.im_toggle_btn, 1)
-        column.addLayout(row)
+        column.addWidget(self.im_toggle_btn)
         column.addWidget(self._build_import_box(box))
         return box
 
     def _toggle_import_panel(self, opened):
         self.im_panel.setVisible(opened)
-        self.im_toggle_btn.setText(IMPORT_OPEN if opened else IMPORT_CLOSED)
+        self._set_disclosure_icon(opened)
+
+    def _set_disclosure_icon(self, opened):
+        self.im_toggle_btn.setArrowType(Qt.DownArrow if opened else Qt.RightArrow)
 
     # ------------------------------------------------------------------
     # 2. Layers, boundaries and the outcrop table
@@ -107,19 +116,19 @@ class ModelLayoutMixin:
         return table
 
     def _build_table_buttons(self, parent):
-        row = QHBoxLayout()
+        row = QGridLayout()  # two by two, so that the dock can stay narrow
         buttons = (
             ("行を追加", None, self._add_table_row),
             ("選択行削除", None, self._remove_selected_table_row),
             ("全消去", None, self._clear_table),
             ("標高を補完", "空の標高を DEM から補完します。", self._fill_elevations),
         )
-        for text, tip, callback in buttons:
+        for index, (text, tip, callback) in enumerate(buttons):
             button = QPushButton(text, parent)
             if tip:
                 button.setToolTip(tip)
             button.clicked.connect(callback)
-            row.addWidget(button)
+            row.addWidget(button, index // 2, index % 2)
         return row
 
     # ------------------------------------------------------------------
@@ -196,7 +205,7 @@ class ModelLayoutMixin:
         return spin
 
     def _build_interval_row(self, parent):
-        row = QHBoxLayout()
+        row = QVBoxLayout()
         spin = self.st_contour_interval = QDoubleSpinBox(parent)
         spin.setRange(1.0, 500.0)
         spin.setValue(10.0)
@@ -204,7 +213,7 @@ class ModelLayoutMixin:
         button = self.st_sync_interval_btn = QPushButton("ベースマップと同じ", parent)
         button.setToolTip("Tab 1 の主曲線間隔と同じ値に揃えます（地形等高線と地層境界の交点で一致します）。")
         button.clicked.connect(lambda: spin.setValue(self.bm_contour_interval.value()))
-        row.addWidget(spin, 1)
+        row.addWidget(spin)
         row.addWidget(button)
         return row
 
