@@ -15,6 +15,7 @@ jobs:
       image: qgis/qgis:ltr
     env:
       QT_QPA_PLATFORM: offscreen
+      PYTHONFAULTHANDLER: "1"
       PYTHONPATH: /usr/share/qgis/python:/usr/share/qgis/python/plugins
     steps:
       - uses: actions/checkout@v4
