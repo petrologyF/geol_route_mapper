@@ -371,7 +371,7 @@ class ExportTabSectionTest(unittest.TestCase):
     def test_declination_note_follows_tab_2(self):
         _, dock = self._dock_with_dem()
         dock.st_declination.setValue(7.5)
-        self.assertEqual(dock.pr_decl_label.text(), "磁北偏角: 西 7.5°（Tab 2 の設定）")
+        self.assertEqual(dock.pr_decl_label.text(), "偏角: 西 7.5°")
         dock.st_declination.setValue(-3.0)
         self.assertIn("東 3.0°", dock.pr_decl_label.text())
         dock.st_declination.setValue(0.0)

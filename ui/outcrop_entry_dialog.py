@@ -342,7 +342,8 @@ class OutcropEntryDialog(QDialog):
         else:
             self.z.setSpecialValueText("入力してください")
             self.z.setValue(Z_MIN)
-            note = QLabel("DEM が空白です。Tab 1 の空白埋めを実行するか、標高を入力してください", self)
+            note = QLabel("DEM が空白: 標高を入力", self)
+            note.setToolTip("Tab 1 の空白補間を実行するか、標高を入力してください。")
         note.setWordWrap(True)
         mark_hint(note)
         row.addWidget(self.z)

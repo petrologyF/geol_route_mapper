@@ -10,6 +10,8 @@ from qgis.PyQt.QtCore import Qt
 from qgis.PyQt.QtWidgets import QGroupBox, QScrollArea
 from qgis.gui import QgsCollapsibleGroupBox
 
+from .icons import icon
+
 UNIT = 8  # px; every padding, margin and gap is a multiple of this (4 px for dense controls)
 RADIUS = 4  # px; the only corner radius
 HAIRLINE = "1px solid palette(mid)"
@@ -74,6 +76,9 @@ QPushButton:disabled {{
 QPushButton:checked {{
     border-color: palette(window-text);
     font-weight: 600;
+}}
+QPushButton[kind="icon"] {{
+    padding: {UNIT // 2}px {UNIT}px;
 }}
 QToolButton#{DISCLOSURE_NAME} {{
     border: {HAIRLINE};
@@ -146,6 +151,16 @@ def compact(root):
     for box in boxes:
         if box is not None and box.layout() is not None:
             box.layout().setContentsMargins(half, half, half, half)
+
+
+def icon_button(button, icon_name, name, tip=""):
+    """Turn ``button`` into an icon; ``name`` stays in the hover text and for screen readers."""
+    button.setText("")
+    button.setIcon(icon(icon_name))
+    button.setToolTip(f"{name}\n{tip}" if tip else name)
+    button.setAccessibleName(name)
+    button.setProperty("kind", "icon")
+    return button
 
 
 def mark_primary(button):

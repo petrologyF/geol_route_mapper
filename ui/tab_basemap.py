@@ -65,25 +65,25 @@ class BasemapTabMixin:
         vbox.addWidget(self.survey_area_slot)
 
         # Step 1: Primary data & extent
-        src_box = QGroupBox("1. 対象範囲・データ取得", tab)
+        src_box = QGroupBox("1. 範囲・データ", tab)
         src_form = QFormLayout(src_box)
-        self.bm_range = self._make_range("対象範囲", self.bm_dem_combo, src_box)
+        self.bm_range = self._make_range("範囲", self.bm_dem_combo, src_box)
         src_form.addRow(self.bm_range)
 
         self.bm_extra_dems = QgsCheckableComboBox(src_box)
-        self.bm_extra_dems.setDefaultText("なし（選んだ DEM だけ）")
+        self.bm_extra_dems.setDefaultText("なし")
         self.bm_extra_dems.setToolTip(
             "選んだ DEM につなげる DEM です（複数可）。1枚につなげてからベースマップを作ります。\n"
             "座標系と解像度は選んだ DEM にそろえ、重なる所は選んだ DEM を使います。"
         )
         _shrinkable(self.bm_extra_dems)
-        src_form.addRow("つなげる DEM:", self.bm_extra_dems)
+        src_form.addRow("結合 DEM:", self.bm_extra_dems)
         self._refresh_extra_dems()
         QgsProject.instance().layersAdded.connect(self._refresh_extra_dems)
         QgsProject.instance().layersRemoved.connect(self._refresh_extra_dems)
         self.bm_dem_combo.layerChanged.connect(self._refresh_extra_dems)
 
-        self.bm_fill_nodata = QCheckBox("空白（NoData）を補間して埋める", src_box)
+        self.bm_fill_nodata = QCheckBox("NoData を補間", src_box)
         self.bm_fill_nodata.setToolTip(
             "欠損セルを周囲の標高で補間します。内陸の小さな欠損向けです。\n"
             "海岸線やデータ外縁の NoData も、最大検索距離の分だけ埋まります（海が陸の値になる）。\n"
@@ -97,22 +97,23 @@ class BasemapTabMixin:
         self.bm_fill_distance.setToolTip("欠損の縁からこの距離までを埋めます。それより広い欠損は残ります。")
         self.bm_fill_distance.setEnabled(False)
         self.bm_fill_nodata.toggled.connect(self.bm_fill_distance.setEnabled)
-        src_form.addRow("最大検索距離:", self.bm_fill_distance)
+        src_form.addRow("補間距離:", self.bm_fill_distance)
 
-        self.bm_fetch_roads = QCheckBox("道路を取得する", src_box)
+        self.bm_fetch_roads = QCheckBox("道路", src_box)
         self.bm_fetch_roads.setChecked(True)
         src_form.addRow(self.bm_fetch_roads)
 
         self.bm_road_source = QComboBox(src_box)
-        self.bm_road_source.addItem("地理院（失敗時と国外は OSM）", "gsi")
-        self.bm_road_source.addItem("OSM（失敗時は地理院）", "osm")
+        self.bm_road_source.addItem("地理院", "gsi")
+        self.bm_road_source.addItem("OSM", "osm")
+        self.bm_road_source.setToolTip("取得に失敗したときはもう一方を使います（国外は OSM）。")
         _shrinkable(self.bm_road_source)
         self.bm_fetch_roads.toggled.connect(self.bm_road_source.setEnabled)
-        src_form.addRow("道路の取得元:", self.bm_road_source)
+        src_form.addRow("取得元:", self.bm_road_source)
         vbox.addWidget(src_box)
 
         # Step 2: Analysis & rendering parameters
-        param_box = QGroupBox("2. 抽出・描画設定", tab)
+        param_box = QGroupBox("2. 等高線", tab)
         param_form = QFormLayout(param_box)
 
         self.bm_index_interval = QDoubleSpinBox(param_box)
@@ -120,18 +121,18 @@ class BasemapTabMixin:
         self.bm_index_interval.setValue(50.0)
         self.bm_index_interval.setSuffix(" m")
         self.bm_index_interval.setToolTip("最も濃い等高線。標高ラベルも付きます。")
-        param_form.addRow("計曲線間隔 (m):", self.bm_index_interval)
+        param_form.addRow("計曲線:", self.bm_index_interval)
 
         self.bm_contour_interval = QDoubleSpinBox(param_box)
         self.bm_contour_interval.setRange(1.0, 500.0)
         self.bm_contour_interval.setValue(10.0)
         self.bm_contour_interval.setSuffix(" m")
-        param_form.addRow("主曲線間隔 (m):", self.bm_contour_interval)
+        param_form.addRow("主曲線:", self.bm_contour_interval)
 
-        self.bm_aux_enabled = QCheckBox("補助曲線（細曲線）を生成する", param_box)
+        self.bm_aux_enabled = QCheckBox("補助曲線", param_box)
         self.bm_aux_enabled.setChecked(True)
         self.bm_aux_enabled.setToolTip("主曲線の間に、薄く細い線を引きます。手書きの余白を残したいときは外します。")
-        if hasattr(basemap_generator, "fine_contour_overrides"):
+        if hasattr(basemap_generator, "print_contour_layers"):
             self.bm_aux_enabled.setToolTip(
                 "画面では表示せず、印刷レイアウトにだけ入れます。\n"
                 "画面で見るときは、レイヤパネルの「Auxiliary contour」にチェックを入れます。"
@@ -142,7 +143,7 @@ class BasemapTabMixin:
         self.bm_aux_interval.setValue(1.0)
         self.bm_aux_interval.setSuffix(" m")
         self.bm_aux_enabled.toggled.connect(self.bm_aux_interval.setEnabled)
-        param_form.addRow("補助曲線の間隔 (m):", self.bm_aux_interval)
+        param_form.addRow("補助間隔:", self.bm_aux_interval)
 
         self.bm_label_mode = QComboBox(param_box)
         self.bm_label_mode.addItem("計曲線のみ", LABEL_INDEX)
@@ -234,6 +235,16 @@ class BasemapTabMixin:
         """Start folder for export dialogs."""
         return os.path.dirname(QgsProject.instance().fileName())
 
+    def _on_run_basemap(self):
+        """The button: say that it is working while the basemap is made."""
+        label = self.bm_run_btn.text()
+        self.bm_run_btn.setText("生成中…")
+        self.bm_run_btn.repaint()
+        try:
+            self._on_generate_basemap()
+        finally:
+            self.bm_run_btn.setText(label)
+
     def _on_generate_basemap(self):
         dem = self.bm_dem_combo.currentLayer()
         if dem is None:
@@ -242,9 +253,6 @@ class BasemapTabMixin:
         if not self._dem_usable(dem):
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
-        label = self.bm_run_btn.text()
-        self.bm_run_btn.setText("生成中…（広い範囲は数分）")
-        self.bm_run_btn.repaint()
         try:
             options = BasemapOptions(
                 index_interval=self.bm_index_interval.value(),
@@ -291,4 +299,3 @@ class BasemapTabMixin:
             )
         finally:
             QApplication.restoreOverrideCursor()
-            self.bm_run_btn.setText(label)

@@ -20,7 +20,7 @@ class OutcropPickerMixin:
         self._entry_memory = EntryMemory()
         self._pick_tool = None
         self._pick_prev_tool = None
-        button = QPushButton("地図で露頭を追加", parent)
+        button = QPushButton("地図で露頭追加", parent)
         button.setCheckable(True)
         button.setProperty("kind", "pick")
         button.setToolTip(

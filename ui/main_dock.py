@@ -117,6 +117,8 @@ class GeolRouteMapperDockWidget(
 
     def _on_tab_changed(self, index):
         self._finish_rect_pick()
+        if index == 1:
+            self._sync_symbol_mode()  # a script may have changed it
         if index == 2:  # always show the project's current layers on the output tab
             self._refresh_export_list()
 
@@ -130,12 +132,12 @@ class GeolRouteMapperDockWidget(
         # One DEM for every tab; hillshades and images are not offered.
         self.dem_combo = QgsMapLayerComboBox(container)
         self.dem_combo.setFilters(QgsMapLayerProxyModel.RasterLayer)
-        self.dem_combo.setToolTip("標高の DEM を選びます。陰影起伏や画像は候補に出ません。")
+        self.dem_combo.setToolTip("標高の DEM。陰影起伏や画像は候補に出ません。")
         self._exclude_non_dems()
         QgsProject.instance().layersAdded.connect(self._exclude_non_dems)
         QgsProject.instance().layersAdded.connect(self._exclude_own_points)
         dem_form = QFormLayout()
-        dem_form.addRow("入力DEM:", self.dem_combo)
+        dem_form.addRow("DEM:", self.dem_combo)
         layout.addLayout(dem_form)
         self.bm_dem_combo = self.st_dem_combo = self.ex_mb_dem_combo = self.dem_combo
         self.tabs = QTabWidget(container)
@@ -143,9 +145,9 @@ class GeolRouteMapperDockWidget(
         basemap_scroll = QScrollArea()
         basemap_scroll.setWidgetResizable(True)
         basemap_scroll.setWidget(self._build_basemap_tab())
-        self.bm_run_btn = QPushButton("ベースマップを生成")
+        self.bm_run_btn = QPushButton("ベースマップ生成")
         _style_primary(self.bm_run_btn)
-        self.bm_run_btn.clicked.connect(self._on_generate_basemap)
+        self.bm_run_btn.clicked.connect(self._on_run_basemap)
         self.tabs.addTab(self._action_page(basemap_scroll, self.bm_run_btn), "1. 地図・DEM")
         structure_page = QWidget()
         structure_column = QVBoxLayout(structure_page)

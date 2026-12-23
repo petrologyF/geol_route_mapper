@@ -35,11 +35,11 @@ class TestRange(unittest.TestCase):
 
         _, dock = self._dock()
         box = dock.bm_range
-        texts = [b.text() for b in box.findChildren(QPushButton)]
+        texts = [b.accessibleName() for b in box.findChildren(QPushButton)]
         self.assertEqual(texts[:3], ["地図で指定", "今の表示範囲", "全体"])
         self.assertEqual(box.findChildren(QLineEdit), [])  # no coordinate boxes
         self.assertEqual(
-            box.label.text(), "対象範囲: DEM 全体（広い場合は範囲を絞ると高速です）"
+            box.label.text(), "範囲: DEM 全体"
         )
         self.assertIsNone(box._frame.get("band"))
 
@@ -47,7 +47,7 @@ class TestRange(unittest.TestCase):
         dock._start_rect_pick(box)
         dock._on_rect_selected(QgsRectangle(-43800, 27700, -43500, 28000))
         self.assertEqual(box.extent[0], QgsRectangle(-43800, 27700, -43500, 28000))
-        self.assertEqual(box.label.text(), "対象範囲: 指定済み（約 0.3 km × 0.3 km）")
+        self.assertEqual(box.label.text(), "範囲: 指定済み（約 0.3 km × 0.3 km）")
         self.assertIsNotNone(box._frame.get("band"))
 
         # The map view.
@@ -55,7 +55,7 @@ class TestRange(unittest.TestCase):
         canvas.setExtent(QgsRectangle(-44000, 27500, -42000, 28500))
         box.use_canvas_extent()
         self.assertEqual(box.extent[0], canvas.extent())
-        self.assertRegex(box.label.text(), r"^対象範囲: 指定済み（約 2\.0 km × \d\.\d km）$")
+        self.assertRegex(box.label.text(), r"^範囲: 指定済み（約 2\.0 km × \d\.\d km）$")
         scene_items = len(canvas.scene().items())
 
         # Back to the whole DEM: the label resets and the frame goes.
@@ -68,7 +68,7 @@ class TestRange(unittest.TestCase):
         dock._start_rect_pick(dock.ex_range)
         dock._on_rect_selected(QgsRectangle(-43900, 27600, -43700, 27800))
         self.assertIsNotNone(dock.ex_range.extent)
-        self.assertTrue(dock.ex_range.label.text().startswith("出力する範囲: 指定済み"))
+        self.assertTrue(dock.ex_range.label.text().startswith("範囲: 指定済み"))
 
     def test_basemap_is_limited_to_the_range(self):
         from geol_route_mapper.core import basemap_generator

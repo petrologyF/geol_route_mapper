@@ -311,7 +311,7 @@ class TestButton(CompositionCase):
         return show, ask
 
     def test_the_button_is_in_the_stratigraphy_panel(self):
-        self.assertEqual(self.dock.st_compose_btn.text(), "層序モデルを一括作図")
+        self.assertEqual(self.dock.st_compose_btn.text(), "一括作図")
         self.assertTrue(self.dock.st_compose_btn.isEnabled())
 
     def test_errors_stop_it_with_the_reasons_and_nothing_is_drawn(self):

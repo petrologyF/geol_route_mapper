@@ -44,18 +44,18 @@ from ..core.utils import (
 )
 from ..core import basemap_generator, outcrop_points, stratigraphy
 from .common import _style_primary
-from .theme import mark_hint
+from .theme import mark_hint, icon_button
 
 # Shown only when the core underneath has the feature.
-FINE_CONTOURS = hasattr(basemap_generator, "fine_contour_overrides")
+FINE_CONTOURS = hasattr(basemap_generator, "print_contour_layers")
 SYMBOL_MODES = getattr(outcrop_points, "SYMBOL_COLOUR_MODES", ())
-SYMBOL_MODE_LABELS = {"black_dot": "黒＋中心に地層の色", "unit": "地層の色", "black": "黒のみ"}
+SYMBOL_MODE_LABELS = {"black_dot": "黒＋地層色の点", "unit": "地層色", "black": "黒"}
 
 KIND_TAG = {"vector": "[ベクタ]", "raster": "[ラスタ]"}
 FORMATS = (
     ("vector", "ベクタ（GeoJSON / FlatGeobuf）", "選んだレイヤを出力"),
     ("mbtiles", "MBTiles（オフライン地図）", "MBTiles を出力"),
-    ("print", "印刷レイアウト", "印刷レイアウトを作成"),
+    ("print", "印刷レイアウト", "印刷図を作成"),
 )
 TRIAL_PREFIXES = ("Trial_", "試行_", "Model_", "Composite_")
 ROLE_ID, ROLE_GROUP, ROLE_KIND = Qt.UserRole, Qt.UserRole + 1, Qt.UserRole + 2
@@ -187,8 +187,9 @@ class ExportTabMixin:
         vbox.addWidget(self._build_layer_box(tab))
         vbox.addWidget(self._build_format_box(tab))
         self.ex_credit_reminder = QLabel(
-            "出典（OSM・国土地理院・DEM）と磁気偏角を明記してください。", tab
+            "出典と偏角を明記", tab
         )
+        self.ex_credit_reminder.setToolTip("共有・印刷するときは、出典（OSM・国土地理院・DEM）と磁気偏角を明記してください。")
         mark_hint(self.ex_credit_reminder)
         vbox.addWidget(self.ex_credit_reminder)
         vbox.addStretch(1)
@@ -201,7 +202,7 @@ class ExportTabMixin:
         return tab
 
     def _build_layer_box(self, tab):
-        box = QGroupBox("1. 出力するレイヤ", tab)
+        box = QGroupBox("1. レイヤ", tab)
         layout = QVBoxLayout(box)
         self.ex_layer_list = QTreeWidget(box)
         self.ex_layer_list.setHeaderHidden(True)
@@ -211,9 +212,9 @@ class ExportTabMixin:
         grid = QGridLayout()  # two by two, so that the dock can stay narrow
         for index, (text, action) in enumerate((
             ("ベースマップ", lambda: self._check_export_groups(("Basemap",))),
-            ("表示中の試行", self._check_visible_trials),
-            ("全表示中", self._check_visible_layers),
-            ("全解除", lambda: self._check_export_groups(())),
+            ("試行", self._check_visible_trials),
+            ("表示中", self._check_visible_layers),
+            ("解除", lambda: self._check_export_groups(())),
         )):
             button = QPushButton(text, box)
             button.clicked.connect(lambda _=False, a=action: a())
@@ -222,21 +223,22 @@ class ExportTabMixin:
         self.ex_summary = QLabel(box)
         layout.addWidget(self.ex_summary)
         self.ex_road_note = QLabel(
-            "道路データを含みます。共有するときは、道路データの出典を明記してください。", box
+            "道路データを含む", box
         )
+        self.ex_road_note.setToolTip("共有するときは、道路データの出典を明記してください。")
         mark_hint(self.ex_road_note)
         layout.addWidget(self.ex_road_note)
         return box
 
     def _build_format_box(self, tab):
-        box = QGroupBox("2. 出力形式", tab)
+        box = QGroupBox("2. 形式", tab)
         layout = QVBoxLayout(box)
         self.ex_format = QComboBox(box)
         for key, label, _ in FORMATS:
             self.ex_format.addItem(label, key)
         layout.addWidget(self.ex_format)
         # One range selector for MBTiles and print; it lives outside the stack.
-        self.ex_range = self._make_range("出力する範囲", self.ex_mb_dem_combo, box)
+        self.ex_range = self._make_range("範囲", self.ex_mb_dem_combo, box)
         self.ex_range.add_action(
             "ベースマップと同じ", lambda: self._use_basemap_extent(self.ex_range)
         )
@@ -257,7 +259,7 @@ class ExportTabMixin:
         dir_row = QHBoxLayout()
         self.ex_geojson_dir = QLineEdit(page)
         self.ex_geojson_dir.setPlaceholderText("出力先フォルダを選択...")
-        dir_btn = QPushButton("参照...", page)
+        dir_btn = icon_button(QPushButton(page), "folder", "参照...")
         dir_btn.clicked.connect(self._browse_geojson_dir)
         dir_row.addWidget(self.ex_geojson_dir)
         dir_row.addWidget(dir_btn)
@@ -274,15 +276,15 @@ class ExportTabMixin:
         self.ex_z_min = QSpinBox(page)
         self.ex_z_min.setRange(0, 22)
         self.ex_z_min.setValue(12)
-        form.addRow("最小ズーム (Z min):", self.ex_z_min)
+        form.addRow("最小ズーム:", self.ex_z_min)
         self.ex_z_max = QSpinBox(page)
         self.ex_z_max.setRange(0, 22)
         self.ex_z_max.setValue(20)
-        form.addRow("最大ズーム (Z max):", self.ex_z_max)
+        form.addRow("最大ズーム:", self.ex_z_max)
         row = QHBoxLayout()
         self.ex_mbtiles_path = QLineEdit(page)
         self.ex_mbtiles_path.setPlaceholderText("出力 .mbtiles ファイルパス...")
-        button = QPushButton("参照...", page)
+        button = icon_button(QPushButton(page), "folder", "参照...")
         button.clicked.connect(self._browse_mbtiles_path)
         row.addWidget(self.ex_mbtiles_path)
         row.addWidget(button)
@@ -295,7 +297,7 @@ class ExportTabMixin:
         form = QFormLayout(page)
         self.pr_paper = QComboBox(page)
         self.pr_paper.addItems(list(print_layout.PAPERS))
-        form.addRow("用紙サイズ:", self.pr_paper)
+        form.addRow("用紙:", self.pr_paper)
         self.pr_orientation = QComboBox(page)
         self.pr_orientation.addItem("縦", False)
         self.pr_orientation.addItem("横", True)
@@ -316,28 +318,35 @@ class ExportTabMixin:
 
     def _add_print_options(self, page, form):
         if FINE_CONTOURS:
-            self.pr_fine_contours = QCheckBox("1 m 等高線を含める（調査用）", page)
+            self.pr_fine_contours = QCheckBox("1 m 等高線", page)
             self.pr_fine_contours.setChecked(True)
-            self.pr_fine_contours.setToolTip("ベースマップの補助曲線を印刷にだけ入れます。画面の表示は変わりません。")
+            self.pr_fine_contours.setToolTip("調査用。ベースマップの補助曲線を印刷図にだけ入れます。画面の表示は変わりません。")
             form.addRow(self.pr_fine_contours)
-        if SYMBOL_MODES:
-            self.pr_symbol_mode = QComboBox(page)
-            for mode in SYMBOL_MODES:
-                self.pr_symbol_mode.addItem(SYMBOL_MODE_LABELS.get(mode, mode), mode)
-            self.pr_symbol_mode.setToolTip("走向傾斜の記号の色です。地図の画面と印刷の両方に効きます。")
-            self.pr_symbol_mode.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-            self.pr_symbol_mode.setMinimumContentsLength(6)
-            self.pr_symbol_mode.activated.connect(self._on_symbol_mode)
-            form.addRow("記号の色:", self.pr_symbol_mode)
+
+    def _add_symbol_mode_row(self, column, parent):
+        """The mark colour choice under the outcrop table (only when the core has modes)."""
+        if not SYMBOL_MODES:
+            return
+        self.st_symbol_mode = QComboBox(parent)
+        for mode in SYMBOL_MODES:
+            self.st_symbol_mode.addItem(SYMBOL_MODE_LABELS.get(mode, mode), mode)
+        self.st_symbol_mode.setToolTip("走向傾斜の記号の色です。地図の画面と印刷の両方に効きます。")
+        self.st_symbol_mode.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.st_symbol_mode.setMinimumContentsLength(6)
+        self.st_symbol_mode.activated.connect(self._on_symbol_mode)
+        row = QHBoxLayout()
+        row.addWidget(QLabel("記号色:", parent))
+        row.addWidget(self.st_symbol_mode, 1)
+        column.addLayout(row)
 
     def _on_symbol_mode(self, *_):
         colours = stratigraphy.unit_colour_map(self.stratigraphy())
-        outcrop_points.restyle_marks(self.pr_symbol_mode.currentData(), colours)
+        outcrop_points.restyle_marks(self.st_symbol_mode.currentData(), colours)
         self._refresh_markers()
 
     def _sync_symbol_mode(self):
         """Show the project's mode, which a script or another project may have set."""
-        combo = getattr(self, "pr_symbol_mode", None)
+        combo = getattr(self, "st_symbol_mode", None)
         if combo is not None:
             combo.setCurrentIndex(combo.findData(outcrop_points.symbol_mode()))
 
@@ -419,7 +428,7 @@ class ExportTabMixin:
         )
 
     def _update_decl_label(self, *_):
-        self.pr_decl_label.setText(f"磁北偏角: {north_mark.declination_phrase(self.st_declination.value())}（Tab 2 の設定）")
+        self.pr_decl_label.setText(f"偏角: {north_mark.declination_phrase(self.st_declination.value())}")
 
     def _update_print_count(self, *_):
         if not hasattr(self, "ex_run_btn"):
