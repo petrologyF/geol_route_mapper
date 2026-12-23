@@ -82,6 +82,7 @@ from .extra_tools import (
     run_with_progress,
 )
 from .outcrop_table import COL_X, COL_Y, COL_Z
+from .theme import icon_button
 from .common import (
     _style_primary,
     COORD_LATLON,
@@ -128,7 +129,7 @@ class ModelTabMixin:
         return box
 
     def _build_hypothesis_box(self, parent):
-        box = QGroupBox("仮説管理・比較", parent)
+        box = QGroupBox("仮説比較", parent)
         layout = QVBoxLayout(box)
         self.st_hyp_tree = QTreeWidget(box)
         self.st_hyp_tree.setHeaderLabels(["試行", "内容"])
@@ -141,24 +142,21 @@ class ModelTabMixin:
         self.st_hyp_tree.currentItemChanged.connect(self._on_hypothesis_selected)
         layout.addWidget(self.st_hyp_tree)
 
-        actions = QHBoxLayout()
-        for text, callback in (
-            ("重ねて表示", self._on_compare_hypotheses),
-            ("名前を付ける", self._on_label_hypothesis),
-            ("入力欄に呼び出す", self._on_recall_hypothesis),
-        ):
-            button = QPushButton(text, box)
-            button.clicked.connect(callback)
-            actions.addWidget(button)
-        layout.addLayout(actions)
         self.st_compare_legend = QLabel(box)
         self.st_compare_legend.setWordWrap(True)
         layout.addWidget(self.st_compare_legend)
 
         row = QHBoxLayout()
-        delete = QPushButton("選択を削除", box)
-        delete.clicked.connect(self._on_delete_hypothesis)
-        row.addWidget(delete)
+        for icon_name, name, callback in (
+            ("overlay", "重ねて表示", self._on_compare_hypotheses),
+            ("pencil", "名前を付ける", self._on_label_hypothesis),
+            ("recall", "入力欄に呼び出す", self._on_recall_hypothesis),
+            ("trash", "選択を削除", self._on_delete_hypothesis),
+        ):
+            button = icon_button(QPushButton(box), icon_name, name)
+            button.clicked.connect(callback)
+            row.addWidget(button)
+        row.addStretch(1)
         layout.addLayout(row)
         return box
 
@@ -167,17 +165,18 @@ class ModelTabMixin:
         self.cv_method_panel.setVisible(index == 1)
 
     def _build_run_row(self, parent):
-        row = QHBoxLayout()
-        row.setContentsMargins(8, 0, 8, 0)
-        row.setSpacing(8)
-        self.st_run_btn = QPushButton("地層等高線・境界線を作図", parent)
+        column = QVBoxLayout()  # stacked: side by side the two set the width of the whole dock
+        column.setContentsMargins(8, 0, 8, 0)
+        column.setSpacing(8)
+        self.st_run_btn = QPushButton("境界を作図", parent)
         _style_primary(self.st_run_btn)
+        self.st_run_btn.setToolTip("選んだ境界の地層等高線と境界線を作図します。")
         self.st_run_btn.clicked.connect(self._on_run_structure_model)
-        self.st_load_json_btn = QPushButton("JSON から再描画", parent)
+        self.st_load_json_btn = QPushButton("JSON 再描画…", parent)
         self.st_load_json_btn.clicked.connect(self._on_load_trial_json)
-        row.addWidget(self.st_run_btn, 1)
-        row.addWidget(self.st_load_json_btn)
-        return row
+        column.addWidget(self.st_run_btn)
+        column.addWidget(self.st_load_json_btn)
+        return column
 
     def _active_trial_group(self):
         """Name of the hypothesis group currently shown."""

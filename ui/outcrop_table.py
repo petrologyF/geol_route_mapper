@@ -242,10 +242,10 @@ class OutcropTableMixin:
         form.setContentsMargins(0, 0, 0, 0)
         self.bd_target = QComboBox(panel)
         self.bd_target.setToolTip("線を引く境界。表の種別「境界」の区分から選びます。")
-        form.addRow("対象境界:", self.bd_target)
+        form.addRow("境界:", self.bd_target)
         self.bd_labels_box = QWidget(panel)
         QVBoxLayout(self.bd_labels_box).setContentsMargins(0, 0, 0, 0)
-        form.addRow("参考にする姿勢:", self.bd_labels_box)
+        form.addRow("参照姿勢:", self.bd_labels_box)
         self.bd_smoothness = QComboBox(panel)
         for key, (text, _, _) in SMOOTHNESS.items():
             self.bd_smoothness.addItem(text, key)
@@ -264,7 +264,7 @@ class OutcropTableMixin:
             "Poisson 積分: 格子全体で勾配に合う面を最小二乗で解く。ほぼ平面でノイズがあるとき、滑らかな面になりやすい。\n"
             "緩い褶曲の合成テストでは、直線積分より誤差が大きかった。両方の試行を作って重ねて比べられます。"
         )
-        form.addRow("面の作り方:", self.bd_integration)
+        form.addRow("補間:", self.bd_integration)
         self.bd_suppress = QCheckBox("外れ値を抑える", panel)
         self.bd_suppress.setChecked(True)
         self.bd_suppress.setToolTip(

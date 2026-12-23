@@ -26,14 +26,13 @@ from ..core.azimuth import azimuth_correction, corrected_params
 from ..core.outcrop_points import trial_outcrops
 from ..core.utils import log_error, notify_user
 from .outcrop_table import COL_X
+from .theme import set_error
 
 TRIAL_KEY = "geol_route_mapper/trial"
 LABEL_KEY = "geol_route_mapper/label"
 COMPARE_COLORS = ("#D32F2F", "#1565C0", "#2E7D32", "#EF6C00", "#6A1B9A", "#00838F")
 BOUNDARY_PREFIX = "Geologic_Boundary_"
 _ERROR_ROW = re.compile(r"露頭テーブル (\d+) 行目")
-ERROR_FIELD_STYLE = "border: 1px solid #D32F2F;"
-_ERROR_FIELD_STYLE = ERROR_FIELD_STYLE
 _ERROR_WIDGET_RULES = (
     (re.compile(r"入力DEMを選択"), ("dem_combo",)),
     (re.compile(r"平面の基準にする露頭"), ("pl_reference",)),
@@ -256,7 +255,7 @@ class ExtraToolsMixin:
     def _clear_error_highlight(self):
         """Remove any previously applied error styling."""
         for widget in getattr(self, "_highlighted_widgets", ()):
-            widget.setStyleSheet("")
+            set_error(widget, False)
         self._highlighted_widgets = []
 
     def _mark_error_widgets(self, *widgets):
@@ -264,7 +263,7 @@ class ExtraToolsMixin:
         self._clear_error_highlight()
         valid = [w for w in widgets if w is not None]
         for widget in valid:
-            widget.setStyleSheet(_ERROR_FIELD_STYLE)
+            set_error(widget, True)
         self._highlighted_widgets = valid
         if valid:
             valid[0].setFocus()

@@ -6,27 +6,31 @@ a one-line hint and by the checks when the model runs.
 """
 
 from qgis.PyQt.QtWidgets import (
+    QHBoxLayout,
     QComboBox,
     QDoubleSpinBox,
     QFormLayout,
+    QGridLayout,
     QGroupBox,
-    QHBoxLayout,
     QHeaderView,
     QLabel,
     QPushButton,
     QRadioButton,
     QScrollArea,
+    QSizePolicy,
     QTableWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
+from qgis.PyQt.QtCore import Qt
 from qgis.gui import QgsCollapsibleGroupBox
 
 from .common import COORD_LATLON, COORD_PROJECTED, _shrinkable
 from .outcrop_table import COL_ENABLED, COL_LABEL
-from .theme import mark_hint
+from .theme import DISCLOSURE_NAME, mark_hint, icon_button
 
-IMPORT_CLOSED, IMPORT_OPEN = "データから読込 ▸", "データから読込 ▾"
+IMPORT_TEXT = "データから読込"
 
 
 class ModelLayoutMixin:
@@ -60,36 +64,41 @@ class ModelLayoutMixin:
     # 1. Data in
     # ------------------------------------------------------------------
     def _build_data_step(self, parent):
-        """Two entrances side by side: click on the map, or read from data (opens a panel)."""
+        """Two entrances, one above the other: click on the map, or read from data (opens a panel)."""
         box = QGroupBox("1. 露頭データ", parent)
         column = QVBoxLayout(box)
-        row = QHBoxLayout()
-        row.addWidget(self._build_pick_button(box), 1)
-        self.im_toggle_btn = QPushButton(IMPORT_CLOSED, box)
+        column.addWidget(self._build_pick_button(box))
+        self.im_toggle_btn = QToolButton(box)
+        self.im_toggle_btn.setObjectName(DISCLOSURE_NAME)
+        self.im_toggle_btn.setText(IMPORT_TEXT)
+        self.im_toggle_btn.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.im_toggle_btn.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._set_disclosure_icon(False)
         self.im_toggle_btn.setCheckable(True)
         self.im_toggle_btn.setToolTip("QGIS の点レイヤ・ファイル・GeoTrail から、露頭を表に読み込みます。")
         self.im_toggle_btn.toggled.connect(self._toggle_import_panel)
-        row.addWidget(self.im_toggle_btn, 1)
-        column.addLayout(row)
+        column.addWidget(self.im_toggle_btn)
         column.addWidget(self._build_import_box(box))
         return box
 
     def _toggle_import_panel(self, opened):
         self.im_panel.setVisible(opened)
-        self.im_toggle_btn.setText(IMPORT_OPEN if opened else IMPORT_CLOSED)
+        self._set_disclosure_icon(opened)
+
+    def _set_disclosure_icon(self, opened):
+        self.im_toggle_btn.setArrowType(Qt.DownArrow if opened else Qt.RightArrow)
 
     # ------------------------------------------------------------------
     # 2. Layers, boundaries and the outcrop table
     # ------------------------------------------------------------------
     def _build_table_step(self, parent):
-        box = QGroupBox("2. 層・境界と露頭表", parent)
+        box = QGroupBox("2. 露頭表と層序", parent)
         column = QVBoxLayout(box)
         column.addLayout(self._build_row_filter(box))
         column.addWidget(self._build_table(box))
         column.addLayout(self._build_table_buttons(box))
-        hint = QLabel("表は直接編集できます。境界の走向・傾斜は空でかまいません。", box)
-        mark_hint(hint)
-        column.addWidget(hint)
+        self.cv_table.setToolTip("表は直接編集できます。境界の走向・傾斜は空でかまいません。")
+        self._add_symbol_mode_row(column, box)
         column.addWidget(self._build_row_attitude(box))
         column.addWidget(self._build_stratigraphy_panel(box))
         return box
@@ -108,18 +117,16 @@ class ModelLayoutMixin:
 
     def _build_table_buttons(self, parent):
         row = QHBoxLayout()
-        buttons = (
-            ("行を追加", None, self._add_table_row),
-            ("選択行削除", None, self._remove_selected_table_row),
-            ("全消去", None, self._clear_table),
-            ("標高を補完", "空の標高を DEM から補完します。", self._fill_elevations),
-        )
-        for text, tip, callback in buttons:
-            button = QPushButton(text, parent)
-            if tip:
-                button.setToolTip(tip)
+        for icon_name, name, tip, callback in (
+            ("plus", "行を追加", "", self._add_table_row),
+            ("trash", "選択行削除", "", self._remove_selected_table_row),
+            ("clear", "全消去", "", self._clear_table),
+            ("elevation", "標高を補完", "空の標高を DEM から補完します。", self._fill_elevations),
+        ):
+            button = icon_button(QPushButton(parent), icon_name, name, tip)
             button.clicked.connect(callback)
             row.addWidget(button)
+        row.addStretch(1)
         return row
 
     # ------------------------------------------------------------------
@@ -129,9 +136,9 @@ class ModelLayoutMixin:
         """The model (boundary + surrounding attitudes, or one plane), then the detail settings."""
         box = QGroupBox("3. モデル", parent)
         column = QVBoxLayout(box)
-        self.st_radio_planar = QRadioButton("平面（基準にする 1 露頭）", box)
-        self.st_radio_planar.setToolTip("基準の露頭の走向・傾斜から、1 枚の平面で解析します。")
-        self.st_radio_curved = QRadioButton("境界＋周囲姿勢", box)
+        self.st_radio_planar = QRadioButton("平面", box)
+        self.st_radio_planar.setToolTip("基準にする 1 露頭の走向・傾斜から、1 枚の平面で解析します。")
+        self.st_radio_curved = QRadioButton("境界と姿勢", box)
         self.st_radio_curved.setToolTip(
             "対象境界の露頭（位置）を通り、周囲の姿勢の平均に沿って境界面を引きます。角度ではなく法線を平均します。"
         )
@@ -166,18 +173,18 @@ class ModelLayoutMixin:
     # Detail settings (closed; the title shows the values)
     # ------------------------------------------------------------------
     def _build_detail_box(self, parent):
-        box = self._detail_box = self._collapsible("詳細設定", parent)
+        box = self._detail_box = self._collapsible("詳細", parent)
         form = QFormLayout(box)
         self.st_coord_mode = QComboBox(box)
-        self.st_coord_mode.addItem("緯度経度 (WGS84 / JGD2011)", COORD_LATLON)
-        self.st_coord_mode.addItem("DEM の座標系 (X, Y: m)", COORD_PROJECTED)
+        self.st_coord_mode.addItem("緯度経度", COORD_LATLON)
+        self.st_coord_mode.addItem("DEM 座標 (m)", COORD_PROJECTED)
         _shrinkable(self.st_coord_mode)
-        form.addRow("座標の表示:", self.st_coord_mode)
-        form.addRow("磁気偏角 (西偏):", self._build_declination(box))
+        form.addRow("座標:", self.st_coord_mode)
+        form.addRow("偏角(西):", self._build_declination(box))
         self.st_coord_label = QLabel(box)
         self.st_coord_label.setWordWrap(True)
         form.addRow(self.st_coord_label)
-        form.addRow("地層等高線間隔:", self._build_interval_row(box))
+        form.addRow("等高線間隔:", self._build_interval_row(box))
         self.st_declination.valueChanged.connect(self._update_detail_title)
         self.st_contour_interval.valueChanged.connect(self._update_detail_title)
         self._update_detail_title()
@@ -196,17 +203,19 @@ class ModelLayoutMixin:
         return spin
 
     def _build_interval_row(self, parent):
-        row = QHBoxLayout()
+        column = QHBoxLayout()
         spin = self.st_contour_interval = QDoubleSpinBox(parent)
         spin.setRange(1.0, 500.0)
         spin.setValue(10.0)
         spin.setSuffix(" m")
-        button = self.st_sync_interval_btn = QPushButton("ベースマップと同じ", parent)
-        button.setToolTip("Tab 1 の主曲線間隔と同じ値に揃えます（地形等高線と地層境界の交点で一致します）。")
+        button = self.st_sync_interval_btn = icon_button(
+            QPushButton(parent), "sync", "ベースマップと同じ",
+            "Tab 1 の主曲線間隔に揃えます（地形等高線と地層境界が交点で一致します）。",
+        )
         button.clicked.connect(lambda: spin.setValue(self.bm_contour_interval.value()))
-        row.addWidget(spin, 1)
-        row.addWidget(button)
-        return row
+        column.addWidget(spin)
+        column.addWidget(button)
+        return column
 
     def _update_detail_title(self, *_):
         """Show the declination and the interval in the title, so a closed box still tells them."""
@@ -214,4 +223,4 @@ class ModelLayoutMixin:
         side = "W" if value > 0 else "E" if value < 0 else ""
         declination = f"{side}{abs(value):g}°" if side else "0°"
         interval = self.st_contour_interval.value()
-        self._detail_box.setTitle(f"詳細設定（偏角 {declination}・間隔 {interval:g} m）")
+        self._detail_box.setTitle(f"詳細（{declination}・{interval:g} m）")

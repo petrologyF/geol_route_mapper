@@ -16,7 +16,6 @@ from qgis.core import (
 )
 from qgis.PyQt.QtCore import pyqtSignal
 from qgis.PyQt.QtWidgets import (
-    QGridLayout,
     QHBoxLayout,
     QLabel,
     QPushButton,
@@ -26,9 +25,10 @@ from qgis.PyQt.QtWidgets import (
 
 from ..core import map_layers
 from ..core.utils import LOG_TAG, crs_text, notify_user
+from .theme import icon_button
 from .map_tools import PolygonTool, RectangleTool
 
-WHOLE_DEM_TEXT = "DEM 全体（広い場合は範囲を絞ると高速です）"
+WHOLE_DEM_TEXT = "DEM 全体"
 POLYGON_NOTE = "外接四角形で処理（多角形外も出力対象）"
 
 
@@ -82,21 +82,20 @@ class RangeSelector(QWidget):
         self._show_state()
 
     def _make_buttons(self):
-        """The four range buttons in two rows, so that they fit a narrow dock."""
-        grid = QGridLayout()
-        for index, (text, slot) in enumerate(
-            (
-                ("地図で指定", lambda: self.pickRequested.emit(self)),
-                ("今の表示範囲", self._pick_canvas_extent),
-                ("全体", self._pick_whole),
-                ("多角形で指定", lambda: self.polygonPickRequested.emit(self)),
-            )
+        """The four range buttons as one row of icons."""
+        row = QHBoxLayout()
+        for icon_name, name, tip, slot in (
+            ("rectangle", "地図で指定", "地図をドラッグします。", lambda: self.pickRequested.emit(self)),
+            ("viewport", "今の表示範囲", "", self._pick_canvas_extent),
+            ("whole", "全体", "DEM 全体を使います。広い DEM は範囲を絞ると速くなります。", self._pick_whole),
+            ("polygon", "多角形で指定", f"クリックで頂点を打ち、ダブルクリックで確定します。{POLYGON_NOTE}。",
+             lambda: self.polygonPickRequested.emit(self)),
         ):
-            button = QPushButton(text, self)
+            button = icon_button(QPushButton(self), icon_name, name, tip)
             button.clicked.connect(slot)
-            grid.addWidget(button, index // 2, index % 2)
-        button.setToolTip(f"クリックで頂点を打ち、ダブルクリックで確定します。{POLYGON_NOTE}。")
-        return grid
+            row.addWidget(button)
+        row.addStretch(1)
+        return row
 
     def _pick_canvas_extent(self):
         self.pickCancelRequested.emit()

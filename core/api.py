@@ -451,7 +451,7 @@ OPERATIONS = {
     },
     "show_dock": {"summary": "ドックを表示する。", "args": {}},
     "hide_dock": {"summary": "ドックを隠す。", "args": {}},
-    "set_tab": {"summary": "タブを切り替える（0 ベースマップ、1 地層モデル、2 出力）。", "args": {"index": _arg("int", None, "タブ番号", allowed="0..2")}},
+    "set_tab": {"summary": "タブを切り替える（0 地図・DEM、1 地質モデル、2 出力・印刷）。", "args": {"index": _arg("int", None, "タブ番号", allowed="0..2")}},
     "set_dem": {"summary": "入力 DEM を選ぶ。", "args": {"dem": _DEM}},
 }
 

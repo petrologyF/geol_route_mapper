@@ -32,6 +32,7 @@ from ..core.geotrail_import import (
 from ..core.outcrop_import import PointFile, guess_fields, read_outcrops, sample_dem, shift_to_table_basis, sniff_point_file
 from ..core.persistence import outputs_dir
 from ..core.utils import ensure_projected_dem, log_error, log_info, notify_user
+from .theme import icon_button
 from .common import _CurrentPageStack, _shrinkable
 from .import_dialog import ImportDialog
 
@@ -50,9 +51,9 @@ class DataImportMixin:
         form = QFormLayout(box)
         form.setContentsMargins(0, 0, 0, 0)
         self.im_source = QComboBox(box)
-        self.im_source.addItem("QGIS の点レイヤ", SOURCE_LAYER)
-        self.im_source.addItem("ファイル（CSV / GPKG / GeoJSON / SHP）", SOURCE_FILE)
-        self.im_source.addItem("GeoTrail パッケージ（ZIP）", SOURCE_GEOTRAIL)
+        self.im_source.addItem("点レイヤ", SOURCE_LAYER)
+        self.im_source.addItem("ファイル", SOURCE_FILE)
+        self.im_source.addItem("GeoTrail ZIP", SOURCE_GEOTRAIL)
         _shrinkable(self.im_source)
         form.addRow("読込元:", self.im_source)
         self.im_pages = _CurrentPageStack(box)
@@ -66,7 +67,7 @@ class DataImportMixin:
         self.im_convention.addItem("日本式 (N30E / 50W)", CONVENTION_JAPANESE)
         _shrinkable(self.im_convention)
         self.im_convention_label = form.labelForField(self.im_convention)
-        form.addRow("属性の表記:", self.im_convention)
+        form.addRow("表記:", self.im_convention)
         button = QPushButton("読み込む", box)
         button.clicked.connect(self._on_import_data)
         form.addRow(button)
@@ -90,7 +91,7 @@ class DataImportMixin:
         form.setContentsMargins(0, 0, 0, 0)
         self.im_path = QLineEdit(page)
         self.im_path.setPlaceholderText("CSV / GPKG / GeoJSON / SHP")
-        browse = QPushButton("選択…", page)
+        browse = icon_button(QPushButton(page), "folder", "選択…")
         browse.clicked.connect(self._browse_point_file)
         row = QHBoxLayout()
         row.addWidget(self.im_path, 1)
@@ -98,7 +99,7 @@ class DataImportMixin:
         form.addRow("ファイル:", row)
         self.im_crs = QgsProjectionSelectionWidget(page)
         self.im_crs.setToolTip("CSV の X・Y の座標系。既定は DEM の座標系です（GPKG などは自身の座標系を使います）。")
-        form.addRow("CSV の座標系:", self.im_crs)
+        form.addRow("座標系:", self.im_crs)
         return page
 
     def _geotrail_page(self, parent):
@@ -107,13 +108,13 @@ class DataImportMixin:
         form.setContentsMargins(0, 0, 0, 0)
         self.im_zip = QLineEdit(page)
         self.im_zip.setPlaceholderText("GeoTrail のエクスポート ZIP")
-        browse = QPushButton("選択…", page)
+        browse = icon_button(QPushButton(page), "folder", "選択…")
         browse.clicked.connect(self._browse_geotrail)
         row = QHBoxLayout()
         row.addWidget(self.im_zip, 1)
         row.addWidget(browse)
         form.addRow("ZIP:", row)
-        self.im_add_group = QCheckBox("パッケージのレイヤも地図に追加する", page)
+        self.im_add_group = QCheckBox("レイヤも追加", page)
         form.addRow(self.im_add_group)
         return page
 

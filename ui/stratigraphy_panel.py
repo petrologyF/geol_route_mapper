@@ -31,7 +31,7 @@ from ..core import stratigraphy as strat
 from ..core import trial_groups
 from .extra_tools import TRIAL_KEY
 from .outcrop_table import COL_LABEL
-from .theme import mark_hint, mark_status
+from .theme import mark_hint, mark_status, icon_button
 
 ALL_ROWS = "すべて"
 POLICY_KEEP, POLICY_REPLACE, POLICY_ASK = "keep", "replace", "ask"
@@ -52,7 +52,7 @@ class StratigraphyPanelMixin:
     def _build_row_filter(self, parent):
         """One row above the outcrop table: show all rows, or only one unit or contact."""
         row = QHBoxLayout()
-        row.addWidget(QLabel("表示する露頭:", parent))
+        row.addWidget(QLabel("表示:", parent))
         self.st_row_filter = QComboBox(parent)
         self.st_row_filter.setToolTip("表の行を、選んだ層・境界のものだけに絞ります（行番号は変わりません）。")
         self.st_row_filter.addItem(ALL_ROWS, None)
@@ -61,25 +61,19 @@ class StratigraphyPanelMixin:
         return row
 
     def _build_stratigraphy_panel(self, parent):
-        box = QgsCollapsibleGroupBox("層・境界", parent)
+        box = QgsCollapsibleGroupBox("層序", parent)
         box.setSaveCollapsedState(False)
         box.setCollapsed(True)
         self.st_strat_box = box
         layout = QVBoxLayout(box)
-        hint = QLabel(
-            "層は上が新しい順です。「境界なし」は未確認または接していない境界で、線を引きません。",
-            box,
-        )
-        mark_hint(hint)
-        layout.addWidget(hint)
-
         self.st_units_table = self._small_table(["色", "層", "位置", "姿勢"], box, ["", "", "位置のみの露頭数", "姿勢ありの露頭数"])
+        self.st_units_table.setToolTip("層は上が新しい順です。")
         self.st_units_table.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.st_units_table.setSelectionMode(QAbstractItemView.SingleSelection)
         layout.addWidget(self.st_units_table)
         move = QHBoxLayout()
-        self.st_unit_up = QPushButton("上へ", box)
-        self.st_unit_down = QPushButton("下へ", box)
+        self.st_unit_up = icon_button(QPushButton(box), "up", "上へ", "選んだ層を新しい側へ動かします。")
+        self.st_unit_down = icon_button(QPushButton(box), "down", "下へ", "選んだ層を古い側へ動かします。")
         self.st_unit_up.clicked.connect(lambda: self._move_selected_unit(-1))
         self.st_unit_down.clicked.connect(lambda: self._move_selected_unit(1))
         move.addWidget(self.st_unit_up)
@@ -91,26 +85,25 @@ class StratigraphyPanelMixin:
             ["境界", "関係", "切断順", "位置", "姿勢", "試行"], box,
             ["", "", "大きいほど後から切る", "位置のみの露頭数", "姿勢ありの露頭数", "この境界で試行を作ったか"],
         )
+        self.st_contacts_table.setToolTip("「境界なし」は未確認または接していない境界で、線を引きません。")
         layout.addWidget(self.st_contacts_table)
         self.st_priority_warning = QLabel("", box)
         mark_status(self.st_priority_warning)
         self.st_priority_warning.setWordWrap(True)
         self.st_priority_warning.setVisible(False)
         layout.addWidget(self.st_priority_warning)
-        self.st_compose_btn = QPushButton("層序モデルを一括作図", box)
+        self.st_compose_btn = QPushButton("一括作図", box)
         self.st_compose_btn.setToolTip(
             "層序の全境界を 1 回で作図し、不整合と断層で切った結果を Composite_NN グループに入れます。"
         )
         self.st_compose_btn.clicked.connect(self._on_compose_clicked)
-        self.st_recompose_btn = QPushButton("保存した作図を再描画…", box)
+        self.st_recompose_btn = QPushButton("再描画…", box)
         self.st_recompose_btn.setToolTip(
             "composition_NN.json を選び、その層序・露頭・設定のとおりに Composite_NN グループを描き直します。露頭表は変えません。"
         )
         self.st_recompose_btn.clicked.connect(self._on_reload_composition_clicked)
-        compose_row = QHBoxLayout()
-        compose_row.addWidget(self.st_compose_btn, 1)
-        compose_row.addWidget(self.st_recompose_btn)
-        layout.addLayout(compose_row)
+        layout.addWidget(self.st_compose_btn)  # stacked: side by side they are too wide
+        layout.addWidget(self.st_recompose_btn)
 
         self._strat = strat.load_from_project(QgsProject.instance())
         self._strat_busy = False
@@ -258,6 +251,9 @@ class StratigraphyPanelMixin:
             table.setItem(row, 3, QTableWidgetItem(str(contact["positions"])))
             table.setItem(row, 4, QTableWidgetItem(str(contact["attitudes"])))
             table.setItem(row, 5, QTableWidgetItem("あり" if contact["has_trial"] else "なし"))
+        # the cutting order only matters once something cuts; without it the relation fits
+        table.setColumnHidden(2, not any(c["relation"] in strat.CUTTING for c in contacts))
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
 
     def _show_priority_warning(self):
         """Name the cutting contacts that share a cutting order; hidden once none does."""

@@ -55,7 +55,7 @@ class TestTab2Characterization(unittest.TestCase):
         self.assertEqual([dock.st_subtabs.tabText(i) for i in range(dock.st_subtabs.count())], ["入力・作図", "仮説比較"])
         scroll = dock.st_subtabs.widget(0)
         titles = [box.title() for box in scroll.widget().findChildren(QGroupBox) if box.parent() is scroll.widget()]
-        self.assertEqual(titles, ["1. 露頭データ", "2. 層・境界と露頭表", "3. モデル"])
+        self.assertEqual(titles, ["1. 露頭データ", "2. 露頭表と層序", "3. モデル"])
         self.assertTrue(dock.st_radio_curved.isChecked())
         self.assertTrue(dock.pl_method_panel.isHidden())
         self.assertFalse(dock.cv_method_panel.isHidden())
@@ -89,26 +89,26 @@ class TestTab2Characterization(unittest.TestCase):
 
     def test_the_import_panel_opens_and_closes_with_its_button(self):
         dock = self._dock()
-        self.assertEqual(dock.im_toggle_btn.text(), "データから読込 ▸")
+        self.assertEqual((dock.im_toggle_btn.text(), dock.im_toggle_btn.isChecked()), ("データから読込", False))
         dock.im_toggle_btn.click()
         self.assertFalse(dock.im_panel.isHidden())
-        self.assertEqual(dock.im_toggle_btn.text(), "データから読込 ▾")
+        self.assertEqual((dock.im_toggle_btn.text(), dock.im_toggle_btn.isChecked()), ("データから読込", True))
         self.assertEqual([b.title() for b in dock.findChildren(QgsCollapsibleGroupBox) if b.title() == "データから読込"], [])
         dock.im_toggle_btn.click()
         self.assertTrue(dock.im_panel.isHidden())
-        self.assertEqual(dock.im_toggle_btn.text(), "データから読込 ▸")
+        self.assertEqual((dock.im_toggle_btn.text(), dock.im_toggle_btn.isChecked()), ("データから読込", False))
 
     def test_the_detail_title_shows_the_declination_and_the_interval(self):
         dock = self._dock()
-        self.assertEqual(dock._detail_box.title(), "詳細設定（偏角 0°・間隔 10 m）")
+        self.assertEqual(dock._detail_box.title(), "詳細（0°・10 m）")
         dock.st_declination.setValue(7.5)
-        self.assertEqual(dock._detail_box.title(), "詳細設定（偏角 W7.5°・間隔 10 m）")
+        self.assertEqual(dock._detail_box.title(), "詳細（W7.5°・10 m）")
         dock.st_declination.setValue(-3.0)
         dock.st_contour_interval.setValue(2.5)
-        self.assertEqual(dock._detail_box.title(), "詳細設定（偏角 E3°・間隔 2.5 m）")
+        self.assertEqual(dock._detail_box.title(), "詳細（E3°・2.5 m）")
         dock.bm_contour_interval.setValue(20)
         dock.st_sync_interval_btn.click()
-        self.assertEqual(dock._detail_box.title(), "詳細設定（偏角 E3°・間隔 20 m）")
+        self.assertEqual(dock._detail_box.title(), "詳細（E3°・20 m）")
         self.assertEqual([w.parent() is dock._detail_box for w in (dock.st_coord_mode, dock.st_declination, dock.st_contour_interval)], [True] * 3)
 
     def test_the_table_columns_are_x_y_z_strike_dip_use_kind_label(self):

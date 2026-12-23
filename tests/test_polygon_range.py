@@ -45,7 +45,7 @@ class TestPolygonRange(unittest.TestCase):
 
         _, dock = self._dock()
         box = dock.bm_range
-        texts = [b.text() for b in box.findChildren(QPushButton)]
+        texts = [b.accessibleName() for b in box.findChildren(QPushButton)]
         self.assertEqual(texts[:4], ["地図で指定", "今の表示範囲", "全体", "多角形で指定"])
         self.assertIsNone(box.polygon)
 
@@ -63,7 +63,7 @@ class TestPolygonRange(unittest.TestCase):
         self.assertTrue(QgsGeometry.fromWkt(wkt).equals(POLYGON))
         self.assertEqual(
             box.label.text(),
-            "対象範囲: 指定済み・多角形（約 0.3 km × 0.3 km）\n外接四角形で処理（多角形外も出力対象）",
+            "範囲: 指定済み・多角形（約 0.3 km × 0.3 km）\n外接四角形で処理（多角形外も出力対象）",
         )
         self.assertIsNotNone(_outline(box))
 
@@ -82,7 +82,7 @@ class TestPolygonRange(unittest.TestCase):
         dock._start_rect_pick(box)
         dock._on_rect_selected(QgsRectangle(-43900, 27600, -43700, 27800))
         self.assertIsNone(box.polygon)
-        self.assertEqual(box.label.text(), "対象範囲: 指定済み（約 0.2 km × 0.2 km）")
+        self.assertEqual(box.label.text(), "範囲: 指定済み（約 0.2 km × 0.2 km）")
 
         dock._start_polygon_pick(box)
         dock._on_polygon_selected(POLYGON)
@@ -122,7 +122,7 @@ class TestPickRelease(unittest.TestCase):
 
         _, dock = self._dock()
         canvas = dock.iface.mapCanvas()
-        buttons = {b.text(): b for b in dock.bm_range.findChildren(QPushButton)}
+        buttons = {b.accessibleName() or b.text(): b for b in dock.bm_range.findChildren(QPushButton)}
         canvas.resize(400, 400)
         canvas.setExtent(QgsRectangle(-44000, 27500, -43000, 28500))
         pan = QgsMapToolPan(canvas)
@@ -146,7 +146,7 @@ class TestPickRelease(unittest.TestCase):
         dock._start_polygon_pick(dock.ex_range)
         tool = dock._rect_tool
         next(
-            b for b in dock.ex_range.findChildren(QPushButton) if b.text() == "ベースマップと同じ"
+            b for b in dock.ex_range.findChildren(QPushButton) if (b.accessibleName() or b.text()) == "ベースマップと同じ"
         ).click()
         self._assert_released(dock, tool)
 

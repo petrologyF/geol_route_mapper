@@ -298,7 +298,7 @@ class FieldInputMixin:
 
     # -- strike and dip of one table row ----------------------------------
     def _build_row_attitude(self, page):
-        box = QgsCollapsibleGroupBox("選択行の走向・傾斜を選んで入力", page)
+        box = QgsCollapsibleGroupBox("選択行の走向・傾斜", page)
         box.setSaveCollapsedState(False)
         layout = QVBoxLayout(box)
         strike_row, dip_row = QHBoxLayout(), QHBoxLayout()
@@ -321,7 +321,7 @@ class FieldInputMixin:
             dip_row.addWidget(widget)
         layout.addLayout(strike_row)
         layout.addLayout(dip_row)
-        apply_button = QPushButton("選択行に入れる", box)
+        apply_button = QPushButton("行に入力", box)
         apply_button.clicked.connect(self._apply_row_attitude)
         layout.addWidget(apply_button)
         self.tbl_converted = QLabel(box)

@@ -3,6 +3,7 @@
 
 from qgis.PyQt.QtWidgets import (
     QComboBox,
+    QLabel,
     QStackedWidget,
 )
 from osgeo import gdal
@@ -74,3 +75,11 @@ class _CurrentPageStack(QStackedWidget):
 
     def hasHeightForWidth(self):
         return False
+
+
+class _StatusLine(QLabel):
+    """A framed state line that is only there while it has something to say."""
+
+    def setText(self, text):
+        super().setText(text)
+        self.setVisible(bool(text))
