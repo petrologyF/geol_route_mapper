@@ -28,8 +28,7 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsProject,
 )
-from ..core import basemap_generator, layer_select, north_mark, outcrop_points, print_layout, stratigraphy
-from ..core import trial_groups
+from ..core import layer_select, north_mark, print_layout, trial_groups
 from ..core.exporter import (
     export_layers_to_vector,
     export_to_mbtiles,
@@ -43,6 +42,7 @@ from ..core.utils import (
     log_error,
     notify_user,
 )
+from ..core import basemap_generator, outcrop_points, stratigraphy
 from .common import _style_primary
 from .theme import mark_hint
 
@@ -373,6 +373,7 @@ class ExportTabMixin:
         self.ex_pages.setFixedHeight(max(page.sizeHint().height(), layout.totalSizeHint().height(), wide))
         self.ex_range.setVisible(key != "vector")
         self.ex_run_btn.setText(FORMATS[index][2])
+        self._sync_symbol_mode()
         self._update_print_count()
 
     def _on_run_export(self):
@@ -431,7 +432,6 @@ class ExportTabMixin:
             "予定: 範囲または縮尺を確認してください" if plan is None else print_layout.plan_text(*plan)
         )
         self._update_decl_label()
-        self._sync_symbol_mode()
         self.ex_run_btn.setEnabled(self._current_format() != "print" or plan is not None)
 
     def _confirm_many_pages(self, plan):
