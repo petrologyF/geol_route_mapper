@@ -32,7 +32,7 @@ from .range_selector import RectanglePickMixin
 from .stratigraphy_panel import StratigraphyPanelMixin
 from .tab_model import ModelTabMixin
 from .tab_model_layout import ModelLayoutMixin
-from .common import _style_primary
+from .common import _style_primary, _StatusLine
 from .composition_panel import CompositionMixin
 from .theme import apply_theme, compact, mark_status
 
@@ -154,7 +154,7 @@ class GeolRouteMapperDockWidget(
         structure_column.setContentsMargins(0, 0, 0, 8)
         structure_column.setSpacing(8)
         structure_column.addWidget(self._build_structure_tab())
-        self.st_status = QLabel(structure_page)
+        self.st_status = _StatusLine(structure_page)
         self.st_status.setWordWrap(True)
         mark_status(self.st_status)  # the same framed state line as the warning under the tabs
         status_row = QHBoxLayout()
