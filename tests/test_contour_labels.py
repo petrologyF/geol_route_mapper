@@ -41,31 +41,31 @@ class ContourLabelTest(unittest.TestCase):
             cls.qgs = QgsApplication([], False)
             cls.qgs.initQgis()
 
-    def _rule(self, layer):
+    def _settings(self, layer):
         labeling = layer.labeling()
-        self.assertEqual(labeling.type(), "rule-based")
-        return labeling.rootRule().children()[0]
+        self.assertEqual(labeling.type(), "simple")
+        return labeling.settings()
 
-    def test_index_mode_labels_only_index_contours(self):
+    def test_index_contours_are_labelled_by_default(self):
         layer = _contour_layer()
-        style_contour_layer(layer, index_interval=50.0, label_mode=LABEL_INDEX)
+        style_contour_layer(layer, label_mode=LABEL_INDEX)
         self.assertTrue(layer.labelsEnabled())
-        rule = self._rule(layer)
-        self.assertIn("/ 50.0", rule.filterExpression())
-        self.assertEqual(rule.settings().fieldName, 'if("ELEV" = round("ELEV"), to_int("ELEV"), round("ELEV", 2))')
-        self.assertTrue(rule.settings().isExpression)
-        self.assertGreater(rule.settings().repeatDistance, 0)
+        settings = self._settings(layer)
+        self.assertEqual(settings.fieldName, 'if("ELEV" = round("ELEV"), to_int("ELEV"), round("ELEV", 2))')
+        self.assertTrue(settings.isExpression)
+        self.assertGreater(settings.repeatDistance, 0)
 
-    def test_main_mode_labels_main_and_index_contours(self):
+    def test_main_contours_are_labelled_in_main_mode_only(self):
         layer = _contour_layer()
-        style_contour_layer(layer, label_mode=LABEL_MAIN, main_interval=10.0)
+        style_contour_layer(layer, "main", label_mode=LABEL_INDEX)
+        self.assertFalse(layer.labelsEnabled())
+        style_contour_layer(layer, "main", label_mode=LABEL_MAIN)
         self.assertTrue(layer.labelsEnabled())
-        self.assertIn("/ 10.0", self._rule(layer).filterExpression())
 
     def test_label_colour_is_pale_with_a_white_buffer(self):
         layer = _contour_layer()
         style_contour_layer(layer)
-        fmt = self._rule(layer).settings().format()
+        fmt = self._settings(layer).format()
         self.assertEqual(fmt.color().name(), "#555555")
         self.assertTrue(fmt.buffer().enabled())
         self.assertEqual(fmt.buffer().color().name(), "#ffffff")
@@ -83,13 +83,12 @@ class ContourLabelTest(unittest.TestCase):
         for legacy in ("ベースマップ_等高線のみ", "Basemap_Streams_Roads"):
             root.addGroup(legacy)
         layer = _contour_layer()
-        style_contour_layer(layer, index_interval=50.0, label_mode=LABEL_INDEX)
-        create_basemap_groups(layer, project=project)
+        style_contour_layer(layer, label_mode=LABEL_INDEX)
+        create_basemap_groups([layer], project=project)
         self.assertEqual([child.name() for child in root.children()], ["Basemap"])
         layers = [n.layer() for n in root.findGroup("Basemap").findLayers()]
         self.assertEqual(len(layers), 1)
         self.assertTrue(layers[0].labelsEnabled())
-        self.assertIn("/ 50.0", self._rule(layers[0]).filterExpression())
 
 
 if __name__ == "__main__":

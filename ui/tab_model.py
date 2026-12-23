@@ -55,6 +55,7 @@ from ..core.persistence import (
     safe_stem,
 )
 from ..core.models import get_model
+from ..core.stratigraphy import unit_colour_map
 from ..core.trial_crs import reproject_trial
 from ..core.trials import (
     default_trials_dir,
@@ -492,7 +493,8 @@ class ModelTabMixin:
             layers.insert(
                 0,
                 create_attitude_layer(
-                    attitudes, proj_dem.crs(), f"Attitudes_{group_name}", checks.get("outlier_checks")
+                    attitudes, proj_dem.crs(), f"Attitudes_{group_name}", checks.get("outlier_checks"),
+                    colours=unit_colour_map(self.stratigraphy()),
                 ),
             )
         return layers, worst_misfit, checks

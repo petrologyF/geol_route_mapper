@@ -836,8 +836,8 @@ class BoundaryApiTest(ApiTestCase):
             else:
                 expected = "Boundary outcrop" if feature["kind"] == "境界" else f"Attitude {feature['unit']}"
             self.assertEqual(drawn, [expected], feature["no"])
-        # numbers are in the hover text, not drawn on the map
-        self.assertFalse(layer.labelsEnabled())
+        # the dip in degrees is written beside each mark
+        self.assertTrue(layer.labelsEnabled())
         self.assertIn("走向", layer.mapTipTemplate())
         self.assertEqual(load_trial_json(result["json_path"])["params"]["boundary_weight"], 3.0)
         self.assert_failed(self.api.run_boundary_model(

@@ -13,6 +13,7 @@ Rules every operation follows:
 """
 
 import functools
+import math
 import os
 
 from qgis.core import (
@@ -24,7 +25,7 @@ from qgis.core import (
     QgsVectorLayer,
 )
 
-from . import composition, layer_select, print_layout, stratigraphy, trial_groups
+from . import composition, layer_select, map_legend, print_layout, stratigraphy, trial_groups
 from .layer_select import visible_layers
 from .attitude_field import (
     DEFAULT_INTEGRATION,
@@ -34,22 +35,28 @@ from .attitude_field import (
     check_integration,
     check_smoothness,
 )
-from .boundary_rows import LABEL, TABLE_ROW, boundary_labels, default_attitude_labels, normalise_rows, target_rows
+from .boundary_rows import (
+    LABEL, TABLE_ROW, boundary_labels, default_attitude_labels, infer_kind, normalise_rows, target_rows,
+)
+from .coordinates import parse_latlon
+from .outcrop_entry import build_entry, entry_cells
 from .errors import ModelInputError
 from .models import get_model
 from .models.boundary import boundary_weight as _checked_boundary_weight
-from .attitude import CONVENTION_JAPANESE, CONVENTION_RHR, CONVENTION_SIGNED
+from .attitude import CONVENTION_JAPANESE, CONVENTION_RHR, CONVENTION_SIGNED, parse_attitude
 from .basemap_generator import (
     LABEL_INDEX,
     LABEL_MAIN,
     LABEL_NONE,
-    BasemapOptions,
     build_basemap,
 )
 from .dem import FILL_DISTANCE_DEFAULT, FILL_DISTANCE_MAX, add_below, check_dem, fill_nodata, nodata_value
 from .exporter import export_layers_to_vector, export_to_mbtiles
 from .geotrail_import import check_schema, import_geotrail_package, read_geotrail_outcrops
-from .outcrop_import import PointFile, guess_fields, read_outcrops, sample_dem, shift_to_table_basis
+from .outcrop_points import DEFAULT_SYMBOL_MODE, SYMBOL_COLOUR_MODES, check_symbol_mode, restyle_marks
+from .outcrop_import import (
+    PointFile, guess_fields, locate_on_dem, read_outcrops, sample_dem, shift_to_table_basis,
+)
 from .persistence import outputs_dir
 from .roads import credits_of, write_mbtiles_attribution
 from .trials import default_trials_dir, load_trial_json
@@ -59,6 +66,20 @@ API_VERSION = 3
 CONVENTIONS = (CONVENTION_RHR, CONVENTION_SIGNED, CONVENTION_JAPANESE)
 LABEL_MODES = (LABEL_INDEX, LABEL_MAIN, LABEL_NONE)
 ROAD_ERROR_MODES = ("skip", "error")
+
+
+def _set_spins(*wanted):
+    """Put ``(spin box, value, name)`` into the panel; None keeps what is there.
+
+    The range of each box is the rule for the API too. Every value is checked
+    before the first box changes, so a refused call leaves the panel as it was.
+    """
+    given = [(spin, float(value), name) for spin, value, name in wanted if value is not None]
+    for spin, value, name in given:
+        if not spin.minimum() <= value <= spin.maximum():
+            raise ValueError(f"{name} は {spin.minimum():g} から {spin.maximum():g} の範囲です（指定: {value:g}）。")
+    for spin, value, _ in given:
+        spin.setValue(value)
 
 
 class ApiError(Exception):
@@ -161,9 +182,46 @@ OPERATIONS = {
             "on_road_error": _arg("str", "skip", "道路が得られないとき: 道路なしで続ける / 失敗にする", allowed=list(ROAD_ERROR_MODES)),
             "fill_nodata": _arg("bool", False, "生成の前に NoData を埋める"),
             "fill_distance": _arg("int | None", None, "NoData の最大検索距離", unit="px"),
+            "extra_dems": _arg("[layer | id | name] | None", None, "入力 DEM につなげる DEM。None はパネルの「つなげる DEM」"),
         },
         "returns": "layers（id・name・crs・feature_count）、roads_missing、timing。extent=None は DEM 全体",
         "errors": ["invalid_argument: 間隔・モード", "road_unavailable: on_road_error='error' で道路なし"],
+    },
+    "list_outcrops": {"summary": "露頭テーブルの行を返す（x, y はモデル座標系）。", "args": {}, "returns": "outcrops（row・enabled・x・y・z・strike_deg・dip_deg・kind・label）、crs"},
+    "add_outcrop": {
+        "summary": "露頭を 1 点、表と露頭レイヤに追加する（地図クリック入力と同じ）。",
+        "args": {
+            "x": _arg("float", None, "X（crs の座標）"),
+            "y": _arg("float", None, "Y（crs の座標）"),
+            "crs": _arg("str | None", None, "x, y の座標系。None はモデル座標系（DEM のメートル座標系）"),
+            "z": _arg("float | None", None, "標高。None は DEM から取る", unit="m"),
+            "strike_deg": _arg("float | None", None, "走向（右手則・測定値）。dip_deg と対で渡す", unit="度"),
+            "dip_deg": _arg("float | None", None, "傾斜", unit="度"),
+            "kind": _arg("str | None", None, "boundary / attitude。None は区分の / の有無で決める"),
+            "label": _arg("str", "", "区分（境界は A/B、姿勢は A）"),
+        },
+        "returns": "row（1 始まり）、outcrop",
+    },
+    "update_outcrop": {
+        "summary": "表の 1 行を直す。渡した値だけが変わる。位置を動かして z を省くと DEM から取り直す。",
+        "args": {
+            "row": _arg("int", None, "list_outcrops の row"),
+            "x": _arg("float | None", None, "X。y と対で渡す"),
+            "y": _arg("float | None", None, "Y"),
+            "crs": _arg("str | None", None, "x, y の座標系"),
+            "z": _arg("float | None", None, "標高", unit="m"),
+            "strike_deg": _arg("float | None", None, "走向", unit="度"),
+            "dip_deg": _arg("float | None", None, "傾斜", unit="度"),
+            "kind": _arg("str | None", None, "boundary / attitude"),
+            "label": _arg("str | None", None, "区分"),
+            "enabled": _arg("bool | None", None, "計算に使うか"),
+        },
+        "returns": "row、outcrop",
+    },
+    "delete_outcrop": {
+        "summary": "表の 1 行を消す。後ろの行の番号は 1 つ繰り上がる。",
+        "args": {"row": _arg("int", None, "list_outcrops の row")},
+        "returns": "remaining（残りの露頭の数）",
     },
     "import_outcrops": {
         "summary": "点レイヤまたは点ファイル（CSV / GPKG / GeoJSON / SHP）から露頭（x, y, z, 走向, 傾斜）を読み、露頭テーブルに入れる。layer（読込済みレイヤ）か path（ファイル）のどちらか一方だけを渡す。",
@@ -265,8 +323,9 @@ OPERATIONS = {
             "contour_interval": _arg("float | None", None, "地層等高線の間隔。None は Tab 2 の値", unit="m"),
             "declination_west_deg": _DECL,
             "save_json": _arg("bool", True, "composition_NN.json を保存する"),
+            "polygons": _arg("bool", True, "地表の地層ポリゴン（Geology_Polygons_*）を作り、境界線を地質図の線種にする"),
         },
-        "returns": "group_name（Composite_NN）、composition_path（json_path も同じ値）、layers（作ったレイヤ名）、contacts（label, relation, blocks, eroded_share=切断された面積の割合, band_share=断層帯の割合, outside_hull_share=露頭の外側（外挿）の割合, valid_pixels）、warnings、executed_by='api'",
+        "returns": "group_name（Composite_NN）、composition_path（json_path も同じ値）、layers（作ったレイヤ名）、contacts（label, relation, blocks, eroded_share=切断された面積の割合, band_share=断層帯の割合, outside_hull_share=露頭の外側（外挿）の割合, valid_pixels）、units（層ごとの share と area_m2、新しい順）、warnings、executed_by='api'",
         "errors": ["invalid_stratigraphy: plan の errors をそのまま返す（errors 配列）。何も作らない"],
     },
     "reload_composition": {
@@ -304,6 +363,15 @@ OPERATIONS = {
     "get_stratigraphy": {
         "summary": "層（上が新しい順）と境界（関係・切断順・構成する層）、それぞれの露頭数（位置のみ / 姿勢あり）と試行の有無を返す。露頭は表が正本で、ここは層序の付加情報だけ。",
         "args": {},
+    },
+    "set_symbol_style": {
+        "summary": "走向・傾斜記号の配色を切り替える。プロジェクトに保存し、表示中の露頭の印、このプラグインが色付けした露頭レイヤ（style_input_layer のレイヤと Attitudes_*）、以後の作図に使う。傾斜角の数値は 0°<傾斜<90° の点に出る。",
+        "args": {
+            "mode": _arg("str", DEFAULT_SYMBOL_MODE, "black_dot（黒の記号＋中心点だけ地層色。塗色した地質図向け）/ unit（記号全体が地層色）/ black（全部黒。印刷向け）", allowed=list(SYMBOL_COLOUR_MODES)),
+            "layers": _arg("[layer | id | name] | None", None, "塗り直すレイヤ。None は色付け済みの全レイヤ"),
+        },
+        "returns": "mode、layers（塗り直したレイヤ名）",
+        "errors": ["invalid_argument: mode が候補にない"],
     },
     "set_stratigraphy": {
         "summary": "層序を置き換えて保存する。表にある区分で足りないものは、自動で補う。今の作図は選んだ 1 境界ごとで、不整合・断層による切断の合成はまだしない（値は保持だけ）。",
@@ -351,6 +419,10 @@ OPERATIONS = {
             "extent": _EXTENT,
             "crs": _CRS,
             "overlap_ratio": _arg("float", print_layout.OVERLAP_RATIO, "隣のページと重ねる割合（地図枠の幅・高さに対する比）", allowed="0.0..0.25"),
+            "title": _arg("str | None", None, "図のタイトル。指定すると地図の右に欄を取る"),
+            "subtitle": _arg("str | None", None, "サブタイトル。指定すると地図の右に欄を取る"),
+            "legend": _arg("bool | None", None, "地質凡例の欄。None は地層ポリゴンを描くときだけ"),
+            "layers": _arg("list | None", None, "create_print_layout に渡すのと同じレイヤ。None は地図に表示中のレイヤ"),
         },
         "returns": "rows、cols、pages、needs_confirmation、text、overlap_ratio",
         "errors": ["invalid_argument: overlap_ratio が 0.0..0.25 の外"],
@@ -369,6 +441,10 @@ OPERATIONS = {
             "declination_west_deg": _arg("float | None", None, "北マークの磁気偏角（西偏が正）。None は Tab 2 の現在値", unit="deg", allowed="-90..90"),
             "allow_large": _arg("bool", False, f"{print_layout.CONFIRM_ABOVE} 枚を超えても作る"),
             "open_designer": _arg("bool", False, "レイアウトデザイナを開く"),
+            "title": _arg("str | None", None, "図のタイトル。指定すると地図の右に欄を取る"),
+            "subtitle": _arg("str | None", None, "サブタイトル"),
+            "legend": _arg("bool | None", None, "地質凡例の欄（地層は新しい順）。None は地層ポリゴンを描くときだけ"),
+            "fine_contours": _arg("bool", True, "ベースマップの補助（1 m）等高線を印刷に含める。画面の表示は変えない"),
             "layers": _arg("[layer | id | name | group name] | None", None, _LAYERS_HELP + " None は表示中のレイヤ、[] はエラー。指定すると地図アイテムに固定（前面から背面はレイヤツリーの順）"),
         },
         "errors": [f"too_many_pages: {print_layout.CONFIRM_ABOVE} 枚超。planned に見積もりを返し、何も作らない"],
@@ -601,6 +677,7 @@ class GeolRouteMapperAPI:
         on_road_error="skip",
         fill_nodata=False,
         fill_distance=None,
+        extra_dems=None,
     ):
         dock = self._dock()
         if on_road_error not in ROAD_ERROR_MODES:
@@ -612,14 +689,13 @@ class GeolRouteMapperAPI:
         layer = self._resolve_dem(dem)
 
         # The panel keeps the same values, so a later click on the button repeats this run.
-        if index_interval is not None:
-            dock.bm_index_interval.setValue(float(index_interval))
-        if contour_interval is not None:
-            dock.bm_contour_interval.setValue(float(contour_interval))
+        _set_spins(
+            (dock.bm_index_interval, index_interval, "index_interval"),
+            (dock.bm_contour_interval, contour_interval, "contour_interval"),
+            (dock.bm_aux_interval, aux_interval or None, "aux_interval"),  # 0 switches the lines off
+        )
         if aux_interval is not None:
             dock.bm_aux_enabled.setChecked(bool(aux_interval))
-            if aux_interval:
-                dock.bm_aux_interval.setValue(float(aux_interval))
         if label_mode is not None:
             dock.bm_label_mode.setCurrentIndex(dock.bm_label_mode.findData(label_mode))
         if fetch_roads is not None:
@@ -640,27 +716,18 @@ class GeolRouteMapperAPI:
                 )
             return ""
 
-        options = BasemapOptions(
-            index_interval=dock.bm_index_interval.value(),
-            contour_interval=dock.bm_contour_interval.value(),
-            aux_interval=dock.bm_aux_interval.value(),
-            aux_enabled=dock.bm_aux_enabled.isChecked(),
-            label_mode=dock.bm_label_mode.currentData(),
-            fetch_roads=dock.bm_fetch_roads.isChecked(),
-            prefer_gsi=dock.bm_road_source.currentData() == "gsi",
-        )
+        joined = [self._find_layer(item, QgsRasterLayer) for item in extra_dems or []]
         run = build_basemap(
             layer,
-            options,
+            dock._basemap_options(),
             fill_distance=(fill_distance or FILL_DISTANCE_DEFAULT) if fill_nodata else None,
             extent=target,
             road_picker=road_picker,
             iface=dock.iface,
             folder=outputs_dir(default_trials_dir()),
+            extra_dems=joined or dock._extra_dems(),
         )
-        if run.filled_dem is not None:
-            add_below(QgsProject.instance(), run.filled_dem, run.dem, visible=False)
-            dock.dem_combo.setLayer(run.filled_dem)
+        dock._add_basemap_dems(run)
         group = QgsProject.instance().layerTreeRoot().findGroup("Basemap")
         layers = [_layer_info(n.layer()) for n in group.findLayers() if n.layer()] if group else []
         warnings = []
@@ -687,6 +754,108 @@ class GeolRouteMapperAPI:
             "crs": target_crs.authid(),
             **extra,
         }
+
+    def _outcrop_record(self, dock, row):
+        """Row ``row`` (0 based) as JSON values, or None for an empty or half-typed row."""
+        texts = [dock._cell(row, c) for c in range(8)]
+        first, second, z, strike, dip, _, kind, label = texts
+        if not (first and second):
+            return None
+        try:
+            if dock._coord_mode == "latlon":
+                x, y = dock._latlon_to_xy(*parse_latlon(first, second), dock._require_model_crs())
+            else:
+                x, y = float(first), float(second)
+            attitude = parse_attitude(strike, dip) if strike and dip else (None, None)
+            kind = infer_kind(kind, label)
+            z = float(z) if z else None
+        except ValueError:
+            return None
+        return {
+            "row": row + 1, "enabled": dock._row_enabled(row), "x": x, "y": y, "z": z,
+            "strike_deg": attitude[0], "dip_deg": attitude[1], "kind": kind, "label": label,
+        }
+
+    @staticmethod
+    def _table_row(dock, row):
+        if isinstance(row, bool) or not isinstance(row, int) or not 1 <= row <= dock.cv_table.rowCount():
+            raise ValueError(f"row は 1 から {dock.cv_table.rowCount()} の整数です。")
+        return row - 1
+
+    def _position(self, dock, x, y, crs, z):
+        """Cell texts of the position, and the elevation (from the DEM when not given)."""
+        if not all(math.isfinite(float(v)) for v in (x, y, 0 if z is None else z)):
+            raise ValueError("x・y・z は有限の数値にしてください。")
+        source = QgsCoordinateReferenceSystem(crs) if crs else dock._require_model_crs()
+        if not source.isValid():
+            raise ValueError(f"座標系が分かりません: {crs}")
+        if z is None:
+            status, z = locate_on_dem(self._resolve_dem(None), float(x), float(y), source)
+            if status == "outside":
+                raise ValueError("点は DEM の範囲外です。")
+        return dock._coord_texts(float(x), float(y), source), z
+
+    @staticmethod
+    def _entry(kind, label, strike_deg, dip_deg, z):
+        if (strike_deg is None) != (dip_deg is None):
+            raise ValueError("strike_deg と dip_deg は両方渡すか、両方省いてください。")
+        attitude = "" if strike_deg is None else f"{float(strike_deg)} {float(dip_deg)}"
+        return build_entry(kind, label, attitude, z)
+
+    @_operation
+    def list_outcrops(self):
+        dock = self._dock()
+        rows = [self._outcrop_record(dock, r) for r in range(dock.cv_table.rowCount())]
+        crs = dock._model_crs()
+        return {"outcrops": [r for r in rows if r], "crs": crs.authid() if crs is not None else None}
+
+    @_operation
+    def add_outcrop(self, x, y, crs=None, z=None, strike_deg=None, dip_deg=None, kind=None, label=""):
+        dock = self._dock()
+        (first, second), z = self._position(dock, x, y, crs, z)
+        entry = self._entry(kind, label, strike_deg, dip_deg, z)
+        row = dock._append_row(entry_cells(entry, first, second))
+        dock._after_table_change()
+        return {"row": row + 1, "outcrop": self._outcrop_record(dock, row)}
+
+    @_operation
+    def update_outcrop(
+        self, row, x=None, y=None, crs=None, z=None, strike_deg=None, dip_deg=None,
+        kind=None, label=None, enabled=None,
+    ):
+        dock = self._dock()
+        index = self._table_row(dock, row)
+        if (x is None) != (y is None):
+            raise ValueError("x と y は両方渡してください。")
+        if any(v is not None for v in (x, z, strike_deg, dip_deg, kind, label)):
+            old = self._outcrop_record(dock, index)
+            if old is None:
+                raise ValueError(f"{row} 行目は空か入力途中です。delete_outcrop で消して追加し直してください。")
+            if x is not None:
+                (first, second), z = self._position(dock, x, y, crs, z)
+            else:
+                first, second = dock._cell(index, 0), dock._cell(index, 1)
+            entry = self._entry(
+                kind if kind is not None else (None if label is not None else old["kind"]),
+                old["label"] if label is None else label,
+                old["strike_deg"] if strike_deg is None else strike_deg,
+                old["dip_deg"] if dip_deg is None else dip_deg,
+                old["z"] if z is None else z,
+            )
+            dock._write_cells(index, entry_cells(entry, first, second))
+        elif self._outcrop_record(dock, index) is None:
+            raise ValueError(f"{row} 行目は空か入力途中です。")
+        if enabled is not None:
+            dock._set_row_enabled(index, bool(enabled))
+        dock._after_table_change()
+        return {"row": row, "outcrop": self._outcrop_record(dock, index)}
+
+    @_operation
+    def delete_outcrop(self, row):
+        dock = self._dock()
+        dock._remove_table_row(self._table_row(dock, row))
+        remaining = [self._outcrop_record(dock, r) for r in range(dock.cv_table.rowCount())]
+        return {"remaining": sum(1 for r in remaining if r)}
 
     @_operation
     def import_outcrops(
@@ -876,10 +1045,10 @@ class GeolRouteMapperAPI:
         dock = self._dock()
         dem_layer = self._resolve_dem(dem)
         dock.st_radio_planar.setChecked(True)
-        if contour_interval is not None:
-            dock.st_contour_interval.setValue(float(contour_interval))
-        if declination_west_deg is not None:
-            dock.st_declination.setValue(float(declination_west_deg))
+        _set_spins(
+            (dock.st_contour_interval, contour_interval, "contour_interval"),
+            (dock.st_declination, declination_west_deg, "declination_west_deg"),
+        )
         if lat is not None and lon is not None:
             x0, y0 = dock._latlon_to_xy(float(lat), float(lon), working_crs(dem_layer))
         given = (x0, y0, z0, strike_deg, dip_deg)
@@ -964,10 +1133,10 @@ class GeolRouteMapperAPI:
         dock = self._dock()
         dem_layer = self._resolve_dem(dem)
         dock.st_radio_curved.setChecked(True)
-        if contour_interval is not None:
-            dock.st_contour_interval.setValue(float(contour_interval))
-        if declination_west_deg is not None:
-            dock.st_declination.setValue(float(declination_west_deg))
+        _set_spins(
+            (dock.st_contour_interval, contour_interval, "contour_interval"),
+            (dock.st_declination, declination_west_deg, "declination_west_deg"),
+        )
         params = self._boundary_params(
             dock, outcrops, target_boundary, attitude_labels, smoothness, suppress_outliers, boundary_weight,
             integration,
@@ -1007,10 +1176,10 @@ class GeolRouteMapperAPI:
         dock = self._dock()
         dem_layer = self._resolve_dem(dem)
         dock.st_radio_curved.setChecked(True)
-        if contour_interval is not None:
-            dock.st_contour_interval.setValue(float(contour_interval))
-        if declination_west_deg is not None:
-            dock.st_declination.setValue(float(declination_west_deg))
+        _set_spins(
+            (dock.st_contour_interval, contour_interval, "contour_interval"),
+            (dock.st_declination, declination_west_deg, "declination_west_deg"),
+        )
         if control_points is None and outcrop_attitudes is None:
             points, attitudes = dock._read_curved_rows(require_attitudes=True)
         else:
@@ -1133,6 +1302,7 @@ class GeolRouteMapperAPI:
         contour_interval=None,
         declination_west_deg=None,
         save_json=True,
+        polygons=True,
     ):
         dock = self._dock()
         dem_layer = self._resolve_dem(dem)
@@ -1146,7 +1316,9 @@ class GeolRouteMapperAPI:
                 "invalid_stratigraphy", "\n".join(plan["errors"]),
                 "plan_stratigraphy_model() の errors を直してから再実行してください。", errors=plan["errors"],
             )
-        result = dock.run_composition_for(dem_layer, executed_by="api", save_json=save_json, **choices)
+        result = dock.run_composition_for(
+            dem_layer, executed_by="api", save_json=save_json, polygons=bool(polygons), **choices
+        )
         return {**result, "executed_by": "api"}
 
     @_operation
@@ -1192,6 +1364,15 @@ class GeolRouteMapperAPI:
                 for value, labels in duplicates
             ],
         }
+
+    @_operation
+    def set_symbol_style(self, mode=DEFAULT_SYMBOL_MODE, layers=None):
+        dock = self._dock()
+        check_symbol_mode(mode)
+        picked = self._picked_layers(layers)
+        redrawn = restyle_marks(mode, stratigraphy.unit_colour_map(dock.stratigraphy()), picked)
+        dock._refresh_markers()
+        return {"mode": mode, "layers": redrawn}
 
     def load_trial_json(self, json_path, dem=None):
         """Older name of ``reload_trial``."""
@@ -1258,7 +1439,9 @@ class GeolRouteMapperAPI:
     # ------------------------------------------------------------------
     # Print layout
     # ------------------------------------------------------------------
-    def _print_plan(self, dock, paper, landscape, scale, dem, extent, crs, overlap_ratio=print_layout.OVERLAP_RATIO):
+    def _print_plan(
+        self, dock, paper, landscape, scale, dem, extent, crs, overlap_ratio=print_layout.OVERLAP_RATIO, panel=0.0
+    ):
         """``(plan dict, area, scale)``; the same arithmetic as the Tab 3 label."""
         if paper not in print_layout.PAPERS:
             raise ValueError(f"paper は {list(print_layout.PAPERS)} のどれかです。")
@@ -1279,7 +1462,7 @@ class GeolRouteMapperAPI:
             raise ValueError("印刷する範囲を決められません。dem か extent を渡してください。")
         (x0, y0, x1, y1), metre_crs = area
         rows, cols = print_layout.plan_pages(
-            x1 - x0, y1 - y0, scale, paper, bool(landscape), overlap_ratio=overlap_ratio
+            x1 - x0, y1 - y0, scale, paper, bool(landscape), overlap_ratio=overlap_ratio, panel=panel
         )
         plan = {
             "paper": paper,
@@ -1307,9 +1490,15 @@ class GeolRouteMapperAPI:
         extent=None,
         crs=None,
         overlap_ratio=print_layout.OVERLAP_RATIO,
+        title=None,
+        legend=None,
+        layers=None,
+        subtitle=None,
     ):
+        picked = None if layers is None else self._picked_layers(layers)
+        panel = map_legend.panel_width(QgsProject.instance(), picked, title or subtitle, legend)
         plan, _, _ = self._print_plan(
-            self._dock(), paper, landscape, scale, dem, extent, crs, overlap_ratio
+            self._dock(), paper, landscape, scale, dem, extent, crs, overlap_ratio, panel
         )
         return plan
 
@@ -1328,11 +1517,16 @@ class GeolRouteMapperAPI:
         overlap_ratio=print_layout.OVERLAP_RATIO,
         declination_west_deg=None,
         name=None,
+        title=None,
+        subtitle=None,
+        legend=None,
+        fine_contours=True,
     ):
         picked = self._picked_layers(layers)
         dock = self._dock()
+        panel = map_legend.panel_width(QgsProject.instance(), picked, title or subtitle, legend)
         plan, area, scale = self._print_plan(
-            dock, paper, landscape, scale, dem, extent, crs, overlap_ratio
+            dock, paper, landscape, scale, dem, extent, crs, overlap_ratio, panel
         )
         west = dock.st_declination.value() if declination_west_deg is None else float(declination_west_deg)
         if not -90.0 <= west <= 90.0:
@@ -1352,6 +1546,10 @@ class GeolRouteMapperAPI:
             layers=picked,
             overlap_ratio=plan["overlap_ratio"],
             declination_west_deg=west,
+            title=title,
+            subtitle=subtitle,
+            legend=legend,
+            fine_contours=bool(fine_contours),
         )
         if open_designer:
             dock.iface.openLayoutDesigner(layout)

@@ -201,13 +201,13 @@ def make_field(name, kind, length=0):
 
     Args:
         name (str): Field name.
-        kind (str): ``"string"`` or ``"double"``.
+        kind (str): ``"string"``, ``"int"`` or ``"double"``.
         length (int): Field length (0 for default).
     """
     if _USE_QMETATYPE:
         from qgis.PyQt.QtCore import QMetaType
 
-        type_id = {"string": QMetaType.Type.QString, "double": QMetaType.Type.Double}[kind]
+        type_id = {"string": QMetaType.Type.QString, "int": QMetaType.Type.Int, "double": QMetaType.Type.Double}[kind]
     else:
-        type_id = {"string": QVariant.String, "double": QVariant.Double}[kind]
+        type_id = {"string": QVariant.String, "int": QVariant.Int, "double": QVariant.Double}[kind]
     return QgsField(name, type_id, len=length) if length else QgsField(name, type_id)

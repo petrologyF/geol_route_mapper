@@ -245,6 +245,11 @@ def unit_colour(unit):
     return label_colour(unit["label"], KIND_ATTITUDE)
 
 
+def unit_colour_map(strat):
+    """``{unit label: colour}`` of a stratigraphy (see ``unit_colour``)."""
+    return {unit["label"]: unit_colour(unit) for unit in strat["units"]}
+
+
 def count_outcrops(strat, triples):
     """Outcrops per unit and contact: ``{label: {"positions": n, "attitudes": n}}``.
 

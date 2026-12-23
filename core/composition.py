@@ -21,7 +21,7 @@ import time
 import numpy as np
 from qgis.core import QgsProject
 
-from . import stratigraphy, surface_cutting, trial_groups
+from . import geol_polygons, stratigraphy, surface_cutting, trial_groups
 from .attitude_field import check_integration, check_smoothness, side_check
 from .azimuth import corrected_params
 from .boundary_rows import DIP, KIND, KIND_ATTITUDE, KIND_BOUNDARY, LABEL, STRIKE, TABLE_ROW, X, Y, Z, has_attitude, normalise_rows
@@ -35,7 +35,7 @@ from .structure_modeler import (
     load_stratum_contour_layers,
 )
 from .stratigraphy import CUTTING, FAULT, NONE
-from .trial_style import style_fault
+from .trial_style import style_fault, style_geologic_contact
 from .utils import log_info
 
 COMPOSITION_SCHEMA = 1
@@ -345,6 +345,7 @@ def options_of(record):
         "contour_interval": float(record["contour_interval"]),
         "declination_west_deg": float(record["declination_west_deg"]),
         "azimuth_correction_deg": float(record["azimuth_correction_deg"]),
+        "polygons": bool(record.get("polygons", True)),  # absent in records made before unit polygons
     }
 
 
@@ -383,7 +384,7 @@ def _terrain(dem_path):
     return terrain, gt, proj, x, y
 
 
-def _contact_layers(label, contact, result, work_dir, group_name, interval, dem_path, gt, proj):
+def _contact_layers(label, contact, result, work_dir, group_name, interval, dem_path, gt, proj, geologic=False):
     """Contour and boundary layers of one composed contact (empty ones are left out)."""
     stem = safe_stem(f"{label.replace('/', '-')}_{group_name}")
     stratum = np.where(result["valid"], result["stratum"], OUT_NODATA)
@@ -404,20 +405,22 @@ def _contact_layers(label, contact, result, work_dir, group_name, interval, dem_
     else:
         boundary.setName(f"Geologic_Boundary_{stem}")
         boundary.setMapTipTemplate(f"<b>地質境界</b>　{title}<br>長さ [% round($length) %] m")
+        if geologic:  # over unit fills the contacts follow the geological map convention
+            style_geologic_contact(boundary)
         contours.setName(f"Stratum_Contours_{stem}")
         contours.setMapTipTemplate(f'地層等高線　{label}　標高 <b>[% "STRAT_ELEV" %]</b> m')
         found += [boundary, contours]
     return [layer for layer in found if layer.isValid() and layer.featureCount()]
 
 
-def _attitude_layer(rows, corrected, crs, name):
+def _attitude_layer(rows, corrected, crs, name, colours=None):
     grid = {r[TABLE_ROW]: r for r in corrected}
     marks = [
         {"no": r[TABLE_ROW], "x": r[X], "y": r[Y], "z": r[Z], "strike": r[STRIKE], "dip": r[DIP],
          "unit": r[LABEL], "kind": r[KIND], "grid_strike": grid[r[TABLE_ROW]][STRIKE]}
         for r in rows if has_attitude(r) and r[KIND] in (KIND_ATTITUDE, KIND_BOUNDARY)
     ]
-    return create_attitude_layer(marks, crs, name) if marks else None
+    return create_attitude_layer(marks, crs, name, colours=colours) if marks else None
 
 
 def _ordered_layers(per_contact, strat):
@@ -442,6 +445,15 @@ def _contact_report(label, contact, result, finite):
     }
 
 
+def _unit_report(composed, terrain, gt):
+    """Units youngest first with their outcrop area on the DEM."""
+    pixel_area = abs(gt[1] * gt[5] - gt[2] * gt[4])
+    return [
+        {"label": u["label"], "share": u["share"], "area_m2": round(u["pixels"] * pixel_area, 1)}
+        for u in composed["unit_legend"]
+    ]
+
+
 def run_composition(
     dem_layer, strat, rows, crs, options, folder, trials_dir, executed_by="ui", save_json=True, progress=None,
     source_layer=None,
@@ -454,7 +466,8 @@ def run_composition(
         rows: outcrop rows in the DEM's CRS, strikes as entered.
         crs: CRS text of the DEM and the rows.
         options: ``smoothness``, ``integration``, ``contour_interval``,
-            ``declination_west_deg`` and ``azimuth_correction_deg``.
+            ``declination_west_deg`` and ``azimuth_correction_deg``; optional ``polygons``
+            (default True) draws the unit polygons and styles the contacts for a geological map.
         folder: where the vector layers are saved; ``trials_dir``: where the JSON goes.
         progress: optional ``progress(done, total, text) -> bool`` called before each contact is
             drawn; ``False`` stops the run (``CompositionCancelled``) before anything is saved or added.
@@ -487,7 +500,7 @@ def run_composition(
             path = save_composition_json(record, trials_dir, index)
         except (OSError, TypeError, ValueError) as exc:  # the group is drawn; say the record is missing instead of failing
             record["warnings"].append(f"composition_{index:02d}.json を保存できませんでした: {exc}")
-    return {**outcome["summary"], "group_name": group_name, "composition_path": path, "json_path": path, "warnings": record["warnings"]}
+    return {**outcome["summary"], "units": _unit_report(composed, terrain, gt), "group_name": group_name, "composition_path": path, "json_path": path, "warnings": record["warnings"]}
 
 
 def sweep_work_dirs(max_age_s=STALE_SECONDS, temp_root=None):
@@ -522,6 +535,7 @@ def _draw(dem_layer, strat, rows, corrected, crs, options, composed, raster, gro
     sweep_work_dirs()
     work_dir = tempfile.mkdtemp(prefix=WORK_PREFIX)
     per_contact, reports, layers, marks = {}, [], [], None
+    geologic, fills = options.get("polygons", True), None
     try:
         total = len(composed["contacts"])
         for done, (label, result) in enumerate(composed["contacts"].items()):
@@ -533,19 +547,27 @@ def _draw(dem_layer, strat, rows, corrected, crs, options, composed, raster, gro
                 continue
             per_contact[label] = _contact_layers(
                 label, contacts[label], result, work_dir, group_name, options["contour_interval"],
-                dem_layer.source(), gt, proj,
+                dem_layer.source(), gt, proj, geologic,
             )
             if not per_contact[label]:
                 composed["warnings"].append(f"境界「{label}」は DEM と交わらないため、線がありません。")
         layers = _ordered_layers(per_contact, strat)
-        marks = _attitude_layer(rows, corrected, crs, f"Attitudes_{group_name}")
+        if geologic:
+            fills = geol_polygons.create_unit_layer(
+                composed["unit_grid"], composed["unit_legend"], gt, proj, crs,
+                f"{geol_polygons.LAYER_PREFIX}_{group_name}",
+            )
+        marks = _attitude_layer(
+            rows, corrected, crs, f"Attitudes_{group_name}", stratigraphy.unit_colour_map(strat)
+        )
         # persist_layers copies everything into a GeoPackage in ``folder``: the saved layers never read work_dir
-        saved = persist_layers(([marks] if marks else []) + layers, folder, group_name)
+        fill_list = [fills] if fills else []  # last: the fills lie under every line and symbol
+        saved = persist_layers(([marks] if marks else []) + layers + fill_list, folder, group_name)
         group = _register(group_name, saved, len(reports))
         return {"summary": {"contacts": reports, "layers": [layer.name() for layer in saved]}, "group": group}
     finally:  # done, failed or cancelled: the layers on work_dir hold their files open, so let them go first
         per_contact.clear()
-        layers = marks = None
+        layers = marks = fills = fill_list = None
         gc.collect()
         shutil.rmtree(work_dir, ignore_errors=True)
 
@@ -578,6 +600,7 @@ def _record(dem_layer, strat, rows, crs, options, composed, plan, outcome, group
         "smoothness": options["smoothness"],
         "integration": options["integration"],
         "contour_interval": options["contour_interval"],
+        "polygons": bool(options.get("polygons", True)),
         "declination_west_deg": options.get("declination_west_deg", 0.0),
         "azimuth_correction_deg": options.get("azimuth_correction_deg", 0.0),
         "outcrops": [r[:7] for r in rows],

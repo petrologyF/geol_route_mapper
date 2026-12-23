@@ -28,7 +28,8 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsProject,
 )
-from ..core import layer_select, north_mark, print_layout, trial_groups
+from ..core import map_layers
+from ..core import layer_select, map_legend, north_mark, print_layout, trial_groups
 from ..core.exporter import (
     export_layers_to_vector,
     export_to_mbtiles,
@@ -71,7 +72,7 @@ class ExportTabMixin:
         root = QgsProject.instance().layerTreeRoot()
         for node in root.findLayers():
             layer = node.layer()
-            if layer is None or layer_select.kind_of(layer) == "other":
+            if layer is None or layer_select.kind_of(layer) == "other" or map_layers.is_guide(layer):
                 continue
             top = node.parent()
             while top is not None and top.parent() is not None and top.parent() is not root:
@@ -166,6 +167,8 @@ class ExportTabMixin:
         """Summary line, road credit note, vector note and the run button."""
         if not hasattr(self, "ex_run_btn"):
             return
+        if hasattr(self, "pr_count_label"):
+            self._refresh_page_label()
         layers = self._export_layers()
         vectors = sum(1 for l in layers if layer_select.kind_of(l) == "vector")
         other = len(layers) - vectors
@@ -308,6 +311,10 @@ class ExportTabMixin:
             self.pr_scale.addItem(f"1:{value:,}", value)
         self.pr_scale.setCurrentIndex(1)  # 1:5,000
         form.addRow("縮尺:", self.pr_scale)
+        self.pr_title = QLineEdit(page)
+        self.pr_title.setPlaceholderText("空欄なら「地質図」（地層がないときは欄なし）")
+        self.pr_title.setToolTip("地図の右の欄に書くタイトル。地層ポリゴンを含むときは凡例も同じ欄に出ます。")
+        form.addRow("タイトル:", self.pr_title)
         self.pr_count_label = QLabel(page)
         form.addRow(self.pr_count_label)
         self.pr_decl_label = QLabel(page)
@@ -361,6 +368,7 @@ class ExportTabMixin:
         for combo in (self.pr_paper, self.pr_orientation):
             combo.currentIndexChanged.connect(self._update_print_count)
         self.pr_scale.currentTextChanged.connect(self._update_print_count)
+        self.pr_title.textChanged.connect(self._update_print_count)
         self.ex_range.changed.connect(self._update_print_count)
         self.st_declination.valueChanged.connect(self._update_decl_label)
         self.dem_combo.layerChanged.connect(self._update_print_count)
@@ -423,9 +431,13 @@ class ExportTabMixin:
         if area is None or scale is None:
             return None
         (x0, y0, x1, y1), _ = area
+        panel = map_legend.panel_width(QgsProject.instance(), self._export_layers(), self._print_title())
         return print_layout.plan_pages(
-            x1 - x0, y1 - y0, scale, self.pr_paper.currentText(), self.pr_orientation.currentData()
+            x1 - x0, y1 - y0, scale, self.pr_paper.currentText(), self.pr_orientation.currentData(), panel=panel
         )
+
+    def _print_title(self):
+        return self.pr_title.text().strip() or None
 
     def _update_decl_label(self, *_):
         self.pr_decl_label.setText(f"偏角: {north_mark.declination_phrase(self.st_declination.value())}")
@@ -433,6 +445,12 @@ class ExportTabMixin:
     def _update_print_count(self, *_):
         if not hasattr(self, "ex_run_btn"):
             return
+        plan = self._refresh_page_label()
+        self._update_decl_label()
+        self.ex_run_btn.setEnabled(self._current_format() != "print" or plan is not None)
+
+    def _refresh_page_label(self):
+        """Show the planned page count (ticked polygons narrow the map); returns the plan or None."""
         try:
             plan = self._print_plan()
         except Exception:  # no usable range yet (no DEM, odd CRS): only the label is affected
@@ -440,8 +458,7 @@ class ExportTabMixin:
         self.pr_count_label.setText(
             "予定: 範囲または縮尺を確認してください" if plan is None else print_layout.plan_text(*plan)
         )
-        self._update_decl_label()
-        self.ex_run_btn.setEnabled(self._current_format() != "print" or plan is not None)
+        return plan
 
     def _confirm_many_pages(self, plan):
         QApplication.restoreOverrideCursor()
@@ -489,6 +506,7 @@ class ExportTabMixin:
                 **self._print_extras(),
                 layers=layers,
                 declination_west_deg=self.st_declination.value(),
+                title=self._print_title(),
             )
             self.iface.openLayoutDesigner(layout)
             notify_user(

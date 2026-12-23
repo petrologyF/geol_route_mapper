@@ -59,7 +59,7 @@ if (Test-Path $ZipPath) {
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
-$ExcludeDirs = @('.git', '.github', '.claude', '.agents', '__pycache__', '.pytest_cache', 'tests', 'dist', 'docs', 'dev_notes', 'graphify-out')
+$ExcludeDirs = @('.git', '.github', '.claude', '.agents', '__pycache__', '.pytest_cache', 'tests', 'dist', 'docs', 'dev_notes', 'graphify-out', 'skills')
 $ExcludeFiles = @('.gitignore', 'reinstall.ps1', 'reinstall.bat', 'REVIEW_BUNDLE.md', 'TODO.md', 'plan.md',
     'AGENTS.md', 'CLAUDE.md', 'TASKS.md', 'MEMORY.md', 'PRD.md', 'ARCHITECTURE.md', 'DESIGN.md', 'SPEC.md', 'RULES.md', '.env')
 $ExcludeExts = @('.pyc', '.pyo', '.bundle', '.log', '.db', '.db-wal', '.db-shm', '.db-journal')

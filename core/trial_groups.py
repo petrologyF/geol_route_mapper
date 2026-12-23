@@ -12,7 +12,7 @@ them any more and nothing is removed automatically.
 import re
 import unicodedata
 
-from qgis.core import QgsLayerTreeGroup, QgsProject
+from qgis.core import QgsLayerTreeGroup, QgsLayerTreeLayer, QgsProject
 
 LEGACY_MODEL_PREFIX = "Model_"
 SUMMARY_KEY = "geolroutemapper/summary"
@@ -77,6 +77,8 @@ def all_group_names(root):
 
 def _rank(node):
     """Where a top-level node belongs in the order (see the module docstring)."""
+    if isinstance(node, QgsLayerTreeLayer) and _is_managed(node.layer()):
+        return -1  # the panel's own layers stay on top: nothing is inserted above them
     if isinstance(node, QgsLayerTreeGroup):
         if is_trial(node) or is_composite(node) or node.name().startswith(LEGACY_MODEL_PREFIX):
             return RANK_TRIAL
@@ -85,6 +87,12 @@ def _rank(node):
         if node.name() == BASEMAP_NAME:
             return RANK_BASEMAP
     return RANK_OTHER
+
+
+def _is_managed(layer):
+    from .map_layers import is_managed  # that module imports this one indirectly
+
+    return is_managed(layer)
 
 
 def insertion_index(root, rank):
@@ -113,8 +121,23 @@ def add_import_group(root, name):
 
 
 def add_basemap_group(root):
-    """The ``Basemap`` group: below trials and imports, above the person's own layers."""
-    return root.insertGroup(insertion_index(root, RANK_BASEMAP), BASEMAP_NAME)
+    """The ``Basemap`` group: below trials and imports, above the person's own layers.
+
+    Field readings drawn with strike and dip marks stay above it: the marks hide
+    next to nothing, and contours drawn over them make them hard to read.
+    """
+    children = root.children()
+    index = insertion_index(root, RANK_BASEMAP)
+    while index < len(children) and _shows_marks(children[index]):
+        index += 1
+    return root.insertGroup(index, BASEMAP_NAME)
+
+
+def _shows_marks(node):
+    from .outcrop_points import STYLE_PROPERTY  # that module imports this one
+
+    layer = node.layer() if isinstance(node, QgsLayerTreeLayer) else None
+    return bool(layer and layer.customProperty(STYLE_PROPERTY))
 
 
 def collapse_other_trials(root, keep):

@@ -241,8 +241,6 @@ class InputMarksTest(unittest.TestCase):
     _dock = base.TestPersistenceAndPicking._dock
 
     def test_marks_follow_the_table_and_skip_unused_rows(self):
-        from geol_route_mapper.ui.outcrop_marks import tooltip_text
-
         _, dock = self._dock()
         dock.st_coord_mode.setCurrentIndex(1)
         dock._append_row({0: "-43500", 1: "28000", 2: "950", 3: "30", 4: "20", 6: "姿勢", 7: "A"})
@@ -253,10 +251,54 @@ class InputMarksTest(unittest.TestCase):
         self.assertEqual([m["label"] for m in marks], ["A", "A/B"])
         self.assertAlmostEqual(marks[0]["strike"], 30.0, delta=1.0)  # grid convergence is small
         self.assertIsNone(marks[1]["strike"])  # a boundary without an attitude is a dot
-        self.assertIn("A　姿勢　1 行目", tooltip_text(marks[0]))
-        self.assertIn("走向 30°　傾斜 20°", tooltip_text(marks[0]))
         dock.st_declination.setValue(8.0)  # the symbol turns the way the model turns it
         self.assertAlmostEqual(dock._entered_marks()[0]["strike"], 22.0, delta=1.0)
+
+    def test_one_layer_follows_adding_editing_and_deleting_rows(self):
+        from qgis.core import QgsProject
+        from qgis.PyQt.QtWidgets import QTableWidgetItem
+        from geol_route_mapper.core import map_layers
+
+        def rows():
+            layers = [l for l in QgsProject.instance().mapLayers().values()
+                      if l.customProperty(map_layers.ENTERED_PROPERTY)]
+            self.assertLessEqual(len(layers), 1)
+            return layers and sorted((f["row"], f["label"], f["strike"], f["dip"]) for f in layers[0].getFeatures())
+
+        _, dock = self._dock()
+        dock.st_coord_mode.setCurrentIndex(1)
+        dock._append_row({0: "-43500", 1: "28000", 2: "950", 3: "30", 4: "20", 6: "姿勢", 7: "A"})
+        dock._append_row({0: "-43400", 1: "28100", 2: "960", 6: "境界", 7: "A/B"})
+        dock._on_input_edited()
+        self.assertEqual([(r[0], r[1]) for r in rows()], [(1, "A"), (2, "A/B")])
+        self.assertEqual(rows()[0][2:], (30.0, 20.0))  # as measured
+        layer = map_layers.managed_layer(map_layers.ENTERED_PROPERTY)
+        node = QgsProject.instance().layerTreeRoot().findLayer(layer.id())
+        node.setItemVisibilityChecked(False)
+        dock.cv_table.setItem(0, 4, QTableWidgetItem("45"))
+        self.assertEqual(rows()[0][3], 45.0)
+        self.assertFalse(node.itemVisibilityChecked())  # the person's choice stays
+        dock.cv_table.selectRow(0)
+        dock.cv_table.setCurrentCell(0, 0)
+        dock._remove_selected_table_row()
+        self.assertEqual([(r[0], r[1]) for r in rows()], [(1, "A/B")])
+        dock._clear_table()
+        self.assertFalse(rows())
+
+    def test_a_new_trial_folds_readings_the_outcrop_layer_already_shows(self):
+        from qgis.core import QgsProject, QgsVectorLayer
+        from geol_route_mapper.core import structure_modeler as sm
+
+        _, dock = self._dock()
+        dock.st_coord_mode.setCurrentIndex(1)
+        dock._append_row({0: "-43500", 1: "28000", 2: "950", 3: "30", 4: "20", 6: "姿勢", 7: "A"})
+        dock._on_input_edited()
+        marks = QgsVectorLayer("Point?crs=EPSG:6676&field=flag:string", "Attitudes_Trial_01_A", "memory")
+        lines = QgsVectorLayer("LineString?crs=EPSG:6676", "lines", "memory")
+        group = sm.register_hypothesis_group("Trial_01_A", lines, None, extra_layers=[marks])
+        self.assertFalse(group.findLayer(marks.id()).itemVisibilityChecked())
+        root = QgsProject.instance().layerTreeRoot()
+        self.assertEqual(root.children()[0].name(), "Outcrops")  # the outcrop layer stays on top
 
     def test_style_input_layer_adds_symbol_strike_rules_and_map_tip(self):
         from qgis.core import QgsVectorLayer

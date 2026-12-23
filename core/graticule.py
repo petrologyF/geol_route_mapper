@@ -58,7 +58,9 @@ def choose_page_intervals(rect, crs):
 def add_graticule(map_item, interval_x, interval_y, font_size=7):
     """Add an EPSG:4326 grid with outside DMS labels and exterior ticks to ``map_item``."""
     from qgis.core import QgsCoordinateReferenceSystem, QgsLayoutItemMapGrid
-    from qgis.PyQt.QtGui import QColor, QFont
+    from qgis.PyQt.QtGui import QColor
+
+    from .fonts import print_font
 
     grid = QgsLayoutItemMapGrid("Graticule", map_item)
     map_item.grids().addGrid(grid)
@@ -74,7 +76,7 @@ def add_graticule(map_item, interval_x, interval_y, font_size=7):
     grid.setAnnotationEnabled(True)
     grid.setAnnotationFormat(QgsLayoutItemMapGrid.DegreeMinuteSecond)
     grid.setAnnotationPrecision(0)
-    grid.setAnnotationFont(QFont("Yu Gothic", font_size))
+    grid.setAnnotationFont(print_font(font_size))
     grid.setAnnotationFontColor(QColor("#222222"))
     grid.setAnnotationFrameDistance(1.2)
     _place_annotations(grid)

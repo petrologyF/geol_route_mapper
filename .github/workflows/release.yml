@@ -15,7 +15,7 @@ jobs:
       - name: Build plugin ZIP
         run: |
           mkdir -p dist/geol_route_mapper
-          rsync -a --exclude '.git' --exclude '.github' --exclude 'tests' --exclude 'dist'             --exclude '__pycache__' --exclude 'docs' --exclude 'reinstall.*' --exclude '.gitignore' --exclude '*.db' --exclude '*.db-*'             ./ dist/geol_route_mapper/
+          rsync -a --exclude '.git' --exclude '.github' --exclude 'tests' --exclude 'dist'             --exclude '__pycache__' --exclude 'docs' --exclude 'reinstall.*' --exclude '.gitignore' --exclude '*.db' --exclude '*.db-*' --exclude 'skills' --exclude '.claude' --exclude '.agents' --exclude '.pytest_cache' --exclude 'graphify-out' --exclude '.env' --exclude '*.pyc' --exclude '*.pyo' --exclude '*.log' --exclude '*.bundle'             ./ dist/geol_route_mapper/
           cd dist && zip -r geol_route_mapper.zip geol_route_mapper
       - name: Publish release
         env:

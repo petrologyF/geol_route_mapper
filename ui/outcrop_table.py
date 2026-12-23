@@ -51,6 +51,11 @@ class OutcropTableMixin:
         self.cv_table.insertRow(row)
         self._set_row_enabled(row, True)
 
+    def _write_cells(self, row, cells):
+        """Put ``{column: text}`` into ``row``."""
+        for column, text in cells.items():
+            self.cv_table.setItem(row, column, QTableWidgetItem(text))
+
     def _append_row(self, cells):
         """Write ``{column: text}`` into the first empty row (or a new one); return its index."""
         table = self.cv_table
@@ -61,8 +66,7 @@ class OutcropTableMixin:
         if row == table.rowCount():
             table.insertRow(row)
         self._set_row_enabled(row, True)
-        for column, text in cells.items():
-            table.setItem(row, column, QTableWidgetItem(text))
+        self._write_cells(row, cells)
         return row
 
     def _row_enabled(self, row):
@@ -107,7 +111,10 @@ class OutcropTableMixin:
                     self.cv_table.setItem(r_idx, c_idx, QTableWidgetItem(text))
         finally:
             self.cv_table.blockSignals(False)
-        # what every cell edit would have triggered, once
+        self._after_table_change()  # what every cell edit would have triggered, once
+
+    def _after_table_change(self):
+        """Refresh everything that follows the table, after rows changed without a cell edit."""
         self._apply_row_filter()
         self._refresh_boundary_choices()
         self._refresh_reference()
@@ -116,9 +123,17 @@ class OutcropTableMixin:
 
     def _remove_selected_table_row(self):
         row = self.cv_table.currentRow()
-        if row >= 0 and self.cv_table.rowCount() > 1:
+        if row >= 0:
+            self._remove_table_row(row)
+
+    def _remove_table_row(self, row):
+        """Take out one row; the table keeps at least one."""
+        if self.cv_table.rowCount() > 1:
             self.cv_table.removeRow(row)
-            self._on_input_edited()
+        else:
+            self.cv_table.clearContents()
+            self._set_row_enabled(0, True)
+        self._after_table_change()
 
     def _read_curved_rows(self, require_attitudes=False):
         """Read enabled outcrop rows from cv_table, skipping blank/unchecked rows."""

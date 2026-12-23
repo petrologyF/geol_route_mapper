@@ -401,6 +401,7 @@ def register_hypothesis_group(
     for layer in points:
         proj.addMapLayer(layer, False)
         grp.addLayer(layer)
+    _fold_duplicate_marks(proj, grp, points)
     extra_layers = [layer for layer in extra_layers if layer not in points]
     if boundary_layer is not None and boundary_layer.isValid():
         proj.addMapLayer(boundary_layer, False)
@@ -414,6 +415,25 @@ def register_hypothesis_group(
 
     trial_groups.collapse_other_trials(root, grp)
     return grp
+
+
+def _fold_duplicate_marks(project, group, points):
+    """Switch off a trial's readings while the outcrop layer already shows them.
+
+    A layer with a flagged reading stays on: its orange marks ask to be checked.
+    """
+    from . import map_layers, outcrop_points
+
+    entered = map_layers.managed_layer(map_layers.ENTERED_PROPERTY, project)
+    node = project.layerTreeRoot().findLayer(entered.id()) if entered is not None else None
+    if node is None or not node.isVisible():
+        return
+    for layer in points:
+        flagged = layer.fields().indexFromName("flag") >= 0 and any(
+            f["flag"] != outcrop_points.FLAG_OK for f in layer.getFeatures()
+        )
+        if not flagged:
+            group.findLayer(layer.id()).setItemVisibilityChecked(False)
 
 
 def _bilinear_sample(array, nodata, gt, xs, ys):

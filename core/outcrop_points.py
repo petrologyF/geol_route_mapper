@@ -1,17 +1,25 @@
 # -*- coding: utf-8 -*-
 """The outcrops a trial was built from, with their misfit to the modeled surface."""
 
+import re
 import zlib
 
 import numpy as np
 from osgeo import gdal
+from qgis.PyQt.QtGui import QColor
 from qgis.core import (
+    Qgis,
+    QgsProject,
+    QgsRuleBasedLabeling,
     QgsRuleBasedRenderer,
+    QgsTextBufferSettings,
+    QgsTextFormat,
     QgsCoordinateReferenceSystem,
     QgsFeature,
     QgsGeometry,
     QgsMarkerSymbol,
     QgsPalLayerSettings,
+    QgsUnitTypes,
     QgsPointXY,
     QgsProperty,
     QgsSimpleMarkerSymbolLayer,
@@ -21,6 +29,7 @@ from qgis.core import (
     QgsVectorLayerSimpleLabeling,
 )
 
+from .fonts import map_font
 from .boundary_rows import (
     DIP, KIND, LABEL, STRIKE, TABLE_ROW, X, Y, Z,
     default_attitude_labels, normalise_rows, reference_rows, target_rows,
@@ -101,7 +110,10 @@ UNIT_PALETTE = ("#0072B2", "#009E73", "#CC79A7", "#56B4E9", "#7B3294", "#8C564B"
 
 
 def label_colour(label, kind=None):
-    """Colour of a reading: black for a boundary, else the unit's own colour (A blue, B green, ...)."""
+    """Colour of a reading: black for a boundary, else the unit's own colour.
+
+    A is blue, B green, ...; a trailing number steps on from there (A1 blue, A2 green, ...).
+    """
     label = str(label or "").strip()
     if kind in ("boundary", "境界") or "/" in label:
         return COLOUR_BOUNDARY
@@ -109,7 +121,65 @@ def label_colour(label, kind=None):
         return COLOUR_UNIT
     first = label[0].upper()
     index = ord(first) - ord("A") if "A" <= first <= "Z" else zlib.crc32(label.encode("utf-8"))
+    number = re.search(r"\d+$", label)
+    if number and "A" <= first <= "Z":
+        index += int(number.group()) - 1
     return UNIT_PALETTE[index % len(UNIT_PALETTE)]
+
+
+# How the marks are coloured. ``black_dot``: black bar, tick and dip number with the unit
+# told by the centre dot (reads on coloured geology). ``unit``: the whole mark in the unit's
+# colour. ``black``: all black, as printed.
+BLACK_DOT, UNIT, BLACK = "black_dot", "unit", "black"
+SYMBOL_COLOUR_MODES = (BLACK_DOT, UNIT, BLACK)
+DEFAULT_SYMBOL_MODE = BLACK_DOT
+_MODE_KEY = ("GeolRouteMapper", "symbol_colour_mode")
+# Custom property of a styled layer: which styling function redraws it.
+STYLE_PROPERTY = "grm/marks"
+INK, HALO = "#000000", "#FFFFFF"
+# Size of a mark in millimetres; the printed legend draws the same symbol.
+BAR_MM, TICK_MM, DOT_MM, BAR_WIDTH_MM = 7.0, 2.5, 2.2, 0.5
+HALO_MM = 0.3  # white margin on each side of a bar or tick
+DIP_NUMBER_MM = 4.3  # from the point to the middle of the dip number, past the tick
+DIP_NUMBER_PT = 8.0
+
+
+def check_symbol_mode(mode):
+    if mode not in SYMBOL_COLOUR_MODES:
+        raise ValueError(f"symbol_colour_mode は {' / '.join(SYMBOL_COLOUR_MODES)} のどれかです（入力値: {mode}）。")
+    return mode
+
+
+def symbol_mode():
+    """The mode kept in the project (``black_dot`` when none or unknown)."""
+    mode = QgsProject.instance().readEntry(*_MODE_KEY, DEFAULT_SYMBOL_MODE)[0]
+    return mode if mode in SYMBOL_COLOUR_MODES else DEFAULT_SYMBOL_MODE
+
+
+def set_project_symbol_mode(mode):
+    QgsProject.instance().writeEntry(*_MODE_KEY, check_symbol_mode(mode))
+
+
+def legible(colour, limit=140):
+    """``colour``, darkened if it is too pale to read as a thin line on paper."""
+    result = QColor(colour)
+    while 0.299 * result.red() + 0.587 * result.green() + 0.114 * result.blue() > limit:
+        result = result.darker(115)
+    return result.name().upper()
+
+
+UNIT_MARK_LUMA = 90  # unit marks sit on a fill of their own hue
+
+
+def mark_colours(colour, mode):
+    """``(bar and tick, centre dot)`` colours of a mark whose own colour is ``colour``."""
+    if mode == UNIT:
+        # a flagged reading keeps its orange; the others darken against their unit's fill
+        shade = legible(colour, 140 if colour == COLOUR_FLAGGED else UNIT_MARK_LUMA)
+        return shade, shade
+    if mode == BLACK:
+        return INK, INK
+    return INK, colour
 
 
 def _quoted(text):
@@ -126,49 +196,176 @@ TRIAL_STRIKE_EXPRESSION = INPUT_STRIKE_EXPRESSION
 TRIAL_MARK_PREFIXES = ("Attitudes_Trial_", "Outcrops_Trial_")
 
 
+# Beds this close to level or upright get their own mark (the usual map symbols).
+HORIZONTAL_MAX_DIP, VERTICAL_MIN_DIP = 0.5, 89.5
+_DIP = "attribute(@feature, 'dip')"  # NULL on a layer without a dip field: the ordinary mark
+_LEVEL = f"coalesce({_DIP} <= {HORIZONTAL_MAX_DIP}, false)"
+_UPRIGHT = f"coalesce({_DIP} >= {VERTICAL_MIN_DIP}, false)"
+
+
 def _attitude_symbol(colour="#000000", width=0.5, strike_field="symbol_strike", strike_expression=None):
-    """Dot with a strike bar and a dip tick, turned by ``strike_expression`` (default: the field)."""
+    """Dot with a strike bar and a dip tick, turned by ``strike_expression`` (default: the field).
+
+    Horizontal beds are drawn as an upright cross (no direction), vertical beds with the tick
+    on both sides of the bar.
+    """
     turn_by = strike_expression or f'coalesce("{strike_field}", 0)'
 
     symbol = QgsMarkerSymbol.createSimple(
-        {"name": "circle", "color": colour, "outline_color": "#FFFFFF", "size": "2"}
+        {"name": "circle", "color": colour, "outline_color": HALO, "size": str(DOT_MM)}
     )
-    for size, turn, offset in ((7.0, 0, "0,0"), (2.5, 90, "0,-1.25")):
+    # the strike bar, centred on the point, then the dip tick running from the point down dip
+    tick_offset = f"0,{-TICK_MM / 2:g}"
+    for size, turn, offset in ((BAR_MM, 0, "0,0"), (TICK_MM, 90, tick_offset)):
         tick = QgsSimpleMarkerSymbolLayer.create(
             {"name": "line", "outline_color": colour, "outline_width": str(width),
              "size": str(size), "offset": offset}
         )
         # An unknown attitude draws no bar (size 0).
+        length = f"CASE WHEN {_LEVEL} THEN {BAR_MM} WHEN {_UPRIGHT} THEN {2 * TICK_MM} ELSE {size} END" if turn else str(size)
         tick.setDataDefinedProperty(
             QgsSymbolLayer.PropertySize,
-            QgsProperty.fromExpression(f'if("{strike_field}" IS NULL, 0, {size})'),
+            QgsProperty.fromExpression(f'if("{strike_field}" IS NULL, 0, {length})'),
         )
         tick.setDataDefinedProperty(
             QgsSymbolLayer.PropertyAngle,
-            QgsProperty.fromExpression(f'{turn_by} + {turn}'),
+            QgsProperty.fromExpression(f'if({_LEVEL}, 0, {turn_by}) + {turn}'),
         )
+        if turn:
+            tick.setDataDefinedProperty(
+                QgsSymbolLayer.PropertyOffset,
+                QgsProperty.fromExpression(f"if({_LEVEL} OR {_UPRIGHT}, '0,0', '{offset}')"),
+            )
         symbol.appendSymbolLayer(tick)
     return symbol
 
 
-def _trial_symbol(colour, width):
-    return _attitude_symbol(colour, width, "strike", TRIAL_STRIKE_EXPRESSION)
+def _mark_symbol(colour, width, mode, strike_field="symbol_strike", strike_expression=None):
+    """``_attitude_symbol`` coloured by ``mode``, with a white halo and the dot on top.
+
+    Layers from the bottom: tick halo, bar halo, bar, tick, dot.
+    """
+    line, dot = mark_colours(colour, mode)
+    if mode != UNIT:  # one weight as printed, so that every mark matches the legend
+        width = BAR_WIDTH_MM
+    symbol = _attitude_symbol(line, width, strike_field, strike_expression)
+    halos = _attitude_symbol(HALO, width + 2 * HALO_MM, strike_field, strike_expression)
+    top = symbol.takeSymbolLayer(0)  # the dot goes back on last
+    for index in (1, 2):  # bar first, so that the tick halo ends up underneath it
+        symbol.insertSymbolLayer(0, halos.symbolLayer(index).clone())
+    top.setColor(QColor(dot))
+    top.setStrokeColor(QColor(HALO))
+    top.setStrokeWidth(0.3)
+    symbol.appendSymbolLayer(top)
+    # QgsSymbol.color() is the first unlocked layer's: keep it the dot, the colour that tells the unit
+    for index in range(symbol.symbolLayerCount() - 1):
+        symbol.symbolLayer(index).setLocked(True)
+    return symbol
 
 
-def _attitude_renderer(units=()):
-    """Flagged readings (orange) first, then boundary readings (black), then one rule per unit."""
+def _trial_symbol(colour, width, mode=BLACK):
+    return _mark_symbol(colour, width, mode, "strike", TRIAL_STRIKE_EXPRESSION)
+
+
+_INCLINED = f'"dip" > {HORIZONTAL_MAX_DIP} AND "dip" < {VERTICAL_MIN_DIP}'
+_DIP_TEXT = f'CASE WHEN {_INCLINED} THEN to_string(round("dip")) END'
+
+
+def _dip_settings(strike, colour_expression=None):
+    """Label settings writing the dip in degrees past the tip of the dip tick."""
+    text = QgsTextFormat()
+    text.setFont(map_font())
+    text.setSize(DIP_NUMBER_PT)
+    text.setColor(QColor(INK))
+    halo = QgsTextBufferSettings()
+    halo.setEnabled(True)
+    halo.setSize(0.7)
+    halo.setColor(QColor(HALO))
+    text.setBuffer(halo)
+    settings = QgsPalLayerSettings()
+    settings.fieldName = _DIP_TEXT
+    settings.isExpression = True
+    settings.placement = Qgis.LabelPlacement.OverPoint
+    settings.quadOffset = Qgis.LabelQuadrantPosition.Over
+    settings.offsetUnits = QgsUnitTypes.RenderMillimeters
+    settings.displayAll = True  # a number is never dropped because another mark is near
+    settings.setFormat(text)
+    properties = settings.dataDefinedProperties()
+    across = f"radians(coalesce({strike}, 0) + 90)"
+    properties.setProperty(
+        QgsPalLayerSettings.OffsetXY,
+        QgsProperty.fromExpression(
+            f"to_string({DIP_NUMBER_MM} * sin({across})) || ',' || to_string(-{DIP_NUMBER_MM} * cos({across}))"
+        ),
+    )
+    if colour_expression:
+        properties.setProperty(QgsPalLayerSettings.Color, QgsProperty.fromExpression(colour_expression))
+    settings.setDataDefinedProperties(properties)
+    return settings
+
+
+def _set_dip_labels(layer, strike, colour_expression=None):
+    layer.setLabeling(QgsVectorLayerSimpleLabeling(_dip_settings(strike, colour_expression)))
+    layer.setLabelsEnabled(True)
+
+
+def _number_colour(mode, by_field, colours, extra=""):
+    """Expression colouring the dip numbers like their marks; None for black numbers."""
+    if mode != UNIT:
+        return None
+    cases = "".join(
+        f" WHEN {by_field} = {_quoted(label)} THEN {_quoted(legible(colour))}"
+        for label, colour in sorted(colours.items())
+    )
+    return f"CASE {extra}{cases} ELSE '{legible(COLOUR_UNIT)}' END"
+
+
+def _unit_colours(labels, colours):
+    """``{unit: colour}`` for ``labels``: the stratigraphy's colour, else the label's own."""
+    return {label: (colours or {}).get(label) or label_colour(label) for label in labels if "/" not in label}
+
+
+def _rule_renderer(rules, symbol_of):
+    """A rule-based renderer from ``(label, filter, colour, width)`` rules."""
     root = QgsRuleBasedRenderer.Rule(None)
+    for label, expression, colour, width in rules:
+        root.appendChild(QgsRuleBasedRenderer.Rule(symbol_of(colour, width), 0, 0, expression, label))
+    return QgsRuleBasedRenderer(root)
+
+
+def _attitude_renderer(units=(), mode=DEFAULT_SYMBOL_MODE, colours=None):
+    """Flagged readings (orange) first, then boundary readings (black), then one rule per unit."""
     rules = [
         ("Flagged (outlier / direction)", f'"flag" <> \'{FLAG_OK}\'', COLOUR_FLAGGED, 0.8),
         # Rules are all drawn when they match, so each one excludes the flagged readings.
         ("Boundary outcrop", f'"kind" = \'{KIND_TEXT["boundary"]}\' AND "flag" = \'{FLAG_OK}\'', COLOUR_BOUNDARY, 0.8),
     ]
-    for unit in sorted({u for u in units if "/" not in u}):  # boundary readings have their own rule
-        rules.append((f"Attitude {unit}", f'"unit" = {_quoted(unit)} AND "kind" <> \'{KIND_TEXT["boundary"]}\' AND "flag" = \'{FLAG_OK}\'', label_colour(unit), 0.5))
+    for unit, colour in sorted(_unit_colours(set(units), colours).items()):  # boundary readings have their own rule
+        rules.append((f"Attitude {unit}", f'"unit" = {_quoted(unit)} AND "kind" <> \'{KIND_TEXT["boundary"]}\' AND "flag" = \'{FLAG_OK}\'', colour, 0.5))
     rules.append(("Other attitudes", "ELSE", COLOUR_UNIT, 0.5))
-    for label, expression, colour, width in rules:
-        root.appendChild(QgsRuleBasedRenderer.Rule(_trial_symbol(colour, width), 0, 0, expression, label))
-    return QgsRuleBasedRenderer(root)
+
+    def symbol_of(colour, width):
+        # a flagged reading stays wholly orange in every mode: it asks to be checked
+        return _trial_symbol(colour, width, UNIT if colour == COLOUR_FLAGGED else mode)
+
+    return _rule_renderer(rules, symbol_of)
+
+
+def style_attitude_layer(layer, mode=None, colours=None):
+    """Marks and dip numbers of an ``Attitudes_`` layer in ``mode`` (default: the project's)."""
+    mode = check_symbol_mode(mode or symbol_mode())
+    units = [str(v) for v in layer.uniqueValues(layer.fields().indexFromName("unit")) if v]
+    layer.setRenderer(_attitude_renderer(units, mode, colours))
+    extra = (
+        f'WHEN "flag" <> \'{FLAG_OK}\' THEN {_quoted(legible(COLOUR_FLAGGED))}'
+        f' WHEN "kind" = \'{KIND_TEXT["boundary"]}\' THEN {_quoted(COLOUR_BOUNDARY)}'
+    )
+    _set_dip_labels(
+        layer, TRIAL_STRIKE_EXPRESSION,
+        _number_colour(mode, '"unit"', _unit_colours(units, colours), extra),
+    )
+    layer.setCustomProperty(STYLE_PROPERTY, "attitudes")
+    return layer
 
 
 OUTCROP_TIP = (
@@ -184,11 +381,12 @@ ATTITUDE_TIP = (
 )
 
 
-def create_attitude_layer(marks, crs, name, outlier_checks=None):
+def create_attitude_layer(marks, crs, name, outlier_checks=None, colours=None, mode=None):
     """Point layer with a strike bar and dip tick per reading (see ``trial_attitudes``).
 
     ``outlier_checks`` (from the model) adds ``weight``, ``type_weight``, ``theta_loo_deg``
-    and ``flag`` to each point, found by table row.
+    and ``flag`` to each point, found by table row. ``colours`` is ``{unit: "#RRGGBB"}``
+    and ``mode`` one of ``SYMBOL_COLOUR_MODES`` (default: the project's).
     """
     layer = QgsVectorLayer(
         "Point?field=no:integer&field=elev_m:double&field=strike:double&field=dip:double"
@@ -212,11 +410,20 @@ def create_attitude_layer(marks, crs, name, outlier_checks=None):
         features.append(feature)
     layer.dataProvider().addFeatures(features)
     layer.updateExtents()
-    layer.setRenderer(_attitude_renderer(m["unit"] for m in marks))
-    layer.setLabelsEnabled(False)  # the numbers are in the hover text, the unit is the colour
+    style_attitude_layer(layer, mode, colours)
     layer.setMapTipTemplate(ATTITUDE_TIP)
     layer.setDisplayExpression('"label"')
     return layer
+
+
+def _number_and_dip_labels(layer):
+    """The point's number, and beside it the dip where the point carries an attitude."""
+    number = QgsPalLayerSettings()
+    number.fieldName = "label"
+    root = QgsRuleBasedLabeling.Rule(None)
+    root.appendChild(QgsRuleBasedLabeling.Rule(number))
+    root.appendChild(QgsRuleBasedLabeling.Rule(_dip_settings(TRIAL_STRIKE_EXPRESSION), 0, 0, _INCLINED))
+    layer.setLabeling(QgsRuleBasedLabeling(root))
 
 
 def create_outcrop_layer(outcrops, stratum_path, crs, name, modeled=None):
@@ -256,9 +463,12 @@ def create_outcrop_layer(outcrops, stratum_path, crs, name, modeled=None):
     layer.updateExtents()
 
     layer.setRenderer(QgsSingleSymbolRenderer(_trial_symbol("#000000", 0.5)))
-    settings = QgsPalLayerSettings()
-    settings.fieldName = "label"
-    layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
+    if any(dip is not None for *_, dip in outcrops):
+        _number_and_dip_labels(layer)
+    else:
+        settings = QgsPalLayerSettings()
+        settings.fieldName = "label"
+        layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
     layer.setLabelsEnabled(True)
     layer.setMapTipTemplate(OUTCROP_TIP)
     layer.setDisplayExpression('"no"')
@@ -297,27 +507,52 @@ def refresh_input_symbols(layer):
     return True
 
 
-def style_input_layer(layer):
-    """T marks and a hover text for a point layer of readings (fields ``strike``, ``dip``, ``kind``, ``label``).
+def style_input_layer(layer, mode=None, colours=None):
+    """T marks, dip numbers and a hover text for a point layer of readings (fields ``strike``, ``dip``, ``kind``, ``label``).
 
     ``kind`` is ``boundary`` or ``attitude`` (or ``境界`` / ``姿勢``). The strike is shown as
     it is entered; a virtual field ``symbol_strike`` carries it, turned by the published azimuth correction
-    (project variable ``grm_azimuth_correction``), to the symbol so it lies on the trial's own marks. Returns the layer.
+    (project variable ``grm_azimuth_correction``), to the symbol so it lies on the trial's own marks.
+    ``mode`` and ``colours`` as in ``create_attitude_layer``. Returns the layer.
     """
+    mode = check_symbol_mode(mode or symbol_mode())
     if layer.fields().indexFromName("symbol_strike") < 0:
         layer.addExpressionField(INPUT_STRIKE_EXPRESSION, make_field("symbol_strike", "double"))
-    root = QgsRuleBasedRenderer.Rule(None)
     boundary = "\"kind\" IN ('boundary', '境界')"
     labels = sorted({str(v) for v in layer.uniqueValues(layer.fields().indexFromName("label")) if v})
+    units = _unit_colours(labels, colours)
     rules = [("Boundary outcrop", boundary, COLOUR_BOUNDARY, 0.8)]
     rules += [
-        (f"Attitude {label}", f'"label" = {_quoted(label)} AND NOT ({boundary})', label_colour(label), 0.5)
-        for label in labels if "/" not in label
+        (f"Attitude {label}", f'"label" = {_quoted(label)} AND NOT ({boundary})', colour, 0.5)
+        for label, colour in sorted(units.items())
     ]
     rules.append(("Other attitudes", "ELSE", COLOUR_UNIT, 0.5))
-    for label, expression, colour, width in rules:
-        root.appendChild(QgsRuleBasedRenderer.Rule(_attitude_symbol(colour, width), 0, 0, expression, label))
-    layer.setRenderer(QgsRuleBasedRenderer(root))
+    layer.setRenderer(_rule_renderer(rules, lambda colour, width: _mark_symbol(colour, width, mode)))
+    if layer.fields().indexFromName("dip") >= 0:
+        _set_dip_labels(
+            layer, '"symbol_strike"',
+            _number_colour(mode, '"label"', units, f"WHEN {boundary} THEN {_quoted(COLOUR_BOUNDARY)}"),
+        )
     layer.setMapTipTemplate(MAP_TIP)
     layer.setDisplayExpression('"label"')
+    layer.setCustomProperty(STYLE_PROPERTY, "input")
     return layer
+
+
+def restyle_marks(mode, colours=None, layers=None):
+    """Keep ``mode`` for the project and redraw the styled layers of readings; their names.
+
+    ``layers`` limits the redraw; None takes every layer styled by this module.
+    """
+    set_project_symbol_mode(mode)
+    styles = {"input": style_input_layer, "attitudes": style_attitude_layer}
+    if layers is None:
+        layers = QgsProject.instance().mapLayers().values()
+    done = []
+    for layer in layers:
+        style = styles.get(layer.customProperty(STYLE_PROPERTY))
+        if style:
+            style(layer, mode, colours)
+            layer.triggerRepaint()
+            done.append(layer.name())
+    return sorted(done)

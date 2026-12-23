@@ -17,6 +17,9 @@ POLYGON = QgsGeometry.fromPolygonXY(
 )
 
 
+from test_range_selector import _outline  # noqa: E402
+
+
 class TestPolygonRange(unittest.TestCase):
     setUp = coords.TestDockLatLon.setUp  # X -44000..-43000, Y 27500..28500
 
@@ -62,7 +65,7 @@ class TestPolygonRange(unittest.TestCase):
             box.label.text(),
             "範囲: 指定済み・多角形（約 0.3 km × 0.3 km）\n外接四角形で処理（多角形外も出力対象）",
         )
-        self.assertIsNotNone(box._frame.get("band"))
+        self.assertIsNotNone(_outline(box))
 
         # Changing the DEM keeps the polygon.
         dock.bm_dem_combo.layerChanged.emit(self.dem)
@@ -283,13 +286,12 @@ class TestRangeFrames(unittest.TestCase):
         _, dock = self._dock()
         for selector in (dock.bm_range, dock.ex_range):
             selector.set_extent((QgsRectangle(-43800, 27700, -43500, 28000), "EPSG:6676"))
-        bands = [s._frame["band"] for s in (dock.bm_range, dock.ex_range)]
+        self.assertIsNotNone(_outline(dock.ex_range))
 
         dock._remove_range_frames()
 
-        items = dock.iface.mapCanvas().scene().items()
-        for band in bands:
-            self.assertNotIn(band, items)
+        self.assertIsNone(_outline(dock.bm_range))
+        self.assertIsNone(_outline(dock.ex_range))
 
 
 if __name__ == "__main__":

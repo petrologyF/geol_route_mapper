@@ -13,6 +13,15 @@ import test_coordinates_and_trials as coords  # noqa: E402  (starts QGIS)
 from qgis.core import QgsProject, QgsRectangle  # noqa: E402
 
 
+def _outline(box):
+    """The outline of ``box`` in the "Target range" layer, or None."""
+    from geol_route_mapper.core import map_layers
+
+    layer = map_layers.managed_layer(map_layers.RANGE_PROPERTY)
+    found = [] if layer is None else [f for f in layer.getFeatures() if f["key"] == box.frame_key]
+    return found[0].geometry() if found else None
+
+
 class TestRange(unittest.TestCase):
     setUp = coords.TestDockLatLon.setUp  # X -44000..-43000, Y 27500..28500
 
@@ -41,14 +50,14 @@ class TestRange(unittest.TestCase):
         self.assertEqual(
             box.label.text(), "範囲: DEM 全体"
         )
-        self.assertIsNone(box._frame.get("band"))
+        self.assertIsNone(_outline(box))
 
         # Drag: the tool reports a rectangle and the frame appears.
         dock._start_rect_pick(box)
         dock._on_rect_selected(QgsRectangle(-43800, 27700, -43500, 28000))
         self.assertEqual(box.extent[0], QgsRectangle(-43800, 27700, -43500, 28000))
         self.assertEqual(box.label.text(), "範囲: 指定済み（約 0.3 km × 0.3 km）")
-        self.assertIsNotNone(box._frame.get("band"))
+        self.assertIsNotNone(_outline(box))
 
         # The map view.
         canvas = dock.iface.mapCanvas()
@@ -56,19 +65,24 @@ class TestRange(unittest.TestCase):
         box.use_canvas_extent()
         self.assertEqual(box.extent[0], canvas.extent())
         self.assertRegex(box.label.text(), r"^範囲: 指定済み（約 2\.0 km × \d\.\d km）$")
-        scene_items = len(canvas.scene().items())
 
         # Back to the whole DEM: the label resets and the frame goes.
         box.set_extent(None)
         self.assertIsNone(box.extent)
         self.assertIn("DEM 全体", box.label.text())
-        self.assertIsNone(box._frame.get("band"))
-        self.assertLess(len(canvas.scene().items()), scene_items)
+        self.assertIsNone(_outline(box))
 
         dock._start_rect_pick(dock.ex_range)
         dock._on_rect_selected(QgsRectangle(-43900, 27600, -43700, 27800))
         self.assertIsNotNone(dock.ex_range.extent)
         self.assertTrue(dock.ex_range.label.text().startswith("範囲: 指定済み"))
+        # a guide only: neither printed nor exported
+        from geol_route_mapper.core import layer_select, map_layers
+
+        guide = map_layers.managed_layer(map_layers.RANGE_PROPERTY)
+        self.assertNotIn(guide, layer_select.visible_layers(QgsProject.instance()))
+        dock._refresh_export_list()
+        self.assertNotIn(guide.id(), [layer.id() for _, layer, _ in dock._export_entries()])
 
     def test_basemap_is_limited_to_the_range(self):
         from geol_route_mapper.core import basemap_generator

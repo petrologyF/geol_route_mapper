@@ -87,7 +87,6 @@ class GeolRouteMapperDockWidget(
         self._rect_prev_tool = None
         self._rect_target = None  # RangeSelector receiving the dragged rectangle
         self._syncing_strike = False
-        self._range_band = None
         self._painted = set()  # trials recoloured for comparison
         self._import_fields = {}  # field names used by the last point import
 

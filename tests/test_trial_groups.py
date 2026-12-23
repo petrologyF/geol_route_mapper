@@ -14,6 +14,7 @@ from qgis.core import QgsProject, QgsVectorLayer  # noqa: E402
 
 from geol_route_mapper.core import structure_modeler as sm  # noqa: E402
 from geol_route_mapper.core import trial_groups  # noqa: E402
+from geol_route_mapper.core.outcrop_points import STYLE_PROPERTY  # noqa: E402
 
 
 def add_trial(number, model="Monoclinic"):
@@ -62,6 +63,13 @@ class TestTrialGroups(unittest.TestCase):
             self.tree(),
             ["Trial_01_Monoclinic", "Import_B", "Import_A", "Basemap", "Basemap", "GSI_Standard"],
         )
+
+    def test_the_basemap_goes_under_styled_readings_only(self):
+        for name in ("other", "readings"):  # "readings" ends on top
+            self.project.addMapLayer(QgsVectorLayer("Point?crs=EPSG:6676", name, "memory"))
+        self.project.mapLayersByName("readings")[0].setCustomProperty(STYLE_PROPERTY, "input")
+        trial_groups.add_basemap_group(self.root)
+        self.assertEqual(self.tree(), ["readings", "Basemap", "other"])
 
     def test_attitudes_are_the_top_layer_of_a_trial_and_older_trials_fold(self):
         def layers(*names):

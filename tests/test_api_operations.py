@@ -152,8 +152,11 @@ class BasemapApiTest(ApiTestCase):
                     index_interval=50, contour_interval=10, aux_interval=2, label_mode="main",
                 )
             )
-        self.assertEqual(self.project.layerTreeRoot().children()[0].name(), "Basemap")
-        self.assertEqual([l["name"] for l in result["layers"]], ["Contours_2m"])
+        names = [n.name() for n in self.project.layerTreeRoot().children()]
+        self.assertEqual(names[:2], ["Target range", "Basemap"])  # only the range guide is above
+        self.assertEqual(
+            sorted(l["name"] for l in result["layers"]), ["Contours_10m", "Contours_2m", "Contours_50m"]
+        )
         self.assertGreater(result["layers"][0]["feature_count"], 0)
         self.assertEqual(self.api.get_state()["extent"]["crs"], "EPSG:6676")
         # The panel shows the same values.
@@ -164,7 +167,7 @@ class BasemapApiTest(ApiTestCase):
     def test_aux_off_and_bad_intervals(self):
         with no_dialogs():
             off = self.assert_ok(self.api.generate_basemap(dem="TestDEM", fetch_roads=False, aux_interval=0))
-            self.assertEqual(off["layers"][0]["name"], "Contours_10m")
+            self.assertEqual(sorted(l["name"] for l in off["layers"]), ["Contours_10m", "Contours_50m"])
             self.assert_failed(
                 self.api.generate_basemap(dem="TestDEM", fetch_roads=False, aux_interval=20), "invalid_argument"
             )
@@ -229,7 +232,7 @@ class ExportApiTest(ApiTestCase):
         with no_dialogs():
             self.api.generate_basemap(dem="TestDEM", fetch_roads=False, aux_interval=0)
             by_group = self.assert_ok(self.api.export_vector(os.path.join(self.out, "g"), ["Basemap"]))
-            self.assertEqual(by_group["count"], 1)
+            self.assertEqual(by_group["count"], 2)  # index and main contours
             self.assertTrue(by_group["paths"][0].endswith(".geojson"))
             contours = next(l for l in self.api.get_state()["layers"] if l["name"].startswith("Contours"))
             by_id = self.assert_ok(self.api.export_vector(os.path.join(self.out, "i"), [contours["id"]], driver="FlatGeobuf"))

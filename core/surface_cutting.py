@@ -40,7 +40,7 @@ separate two units, a contact across an unconformity) are made in ``plan_cuts``,
 import numpy as np
 
 from .boundary_rows import KIND_BOUNDARY, KIND, LABEL, X, Y, Z, has_attitude, normalise_rows
-from .stratigraphy import CUTTING, FAULT, NONE, UNCONFORMABLE
+from .stratigraphy import CONFORMABLE, CUTTING, FAULT, NONE, UNCONFORMABLE
 
 
 # ----------------------------------------------------------------------
@@ -319,6 +319,101 @@ def inside_hull(rows, x, y):
 
 
 # ----------------------------------------------------------------------
+# Units of the ground surface
+# ----------------------------------------------------------------------
+NO_UNIT = -1
+
+
+def classify_units(terrain, strat, plan, surfaces):
+    """Which unit crops out at every pixel.
+
+    Args:
+        terrain: 2-D ground elevation, NaN where the DEM has no data.
+        surfaces: ``{contact label: 2-D elevation}`` as fitted, before any cut (with faults,
+            each pixel already holds the value of its own block).
+
+    Unconformities are tested from the latest one: ground on or above it belongs to the units
+    above it, ground below goes on to the older events. Inside one such package the
+    conformable contacts are walked from the youngest unit down, and the first contact the
+    ground is on or above names the unit.
+
+    Returns:
+        ``(unit_grid, missing)``: the unit ``order`` per pixel (``NO_UNIT`` where the DEM has no
+        data or a surface needed for the answer is unknown) and the sorted reasons for unknowns.
+    """
+    terrain = np.asarray(terrain, dtype=float)
+    orders = {u["label"]: u["order"] for u in strat["units"]}
+    grid = np.full(terrain.shape, NO_UNIT, dtype=np.int16)
+    missing = set()
+    if not orders:
+        return grid, []
+    pending = np.isfinite(terrain)
+    top, bottom = 0, max(orders.values())
+    for label, upper, lower in _unconformities_latest_first(strat, orders):
+        surface = surfaces.get(label)
+        if surface is None or label in plan["excluded"]:
+            missing.add(f"不整合「{label}」の面がありません。")
+            return grid, sorted(missing)
+        unknown = pending & ~np.isfinite(surface)
+        if unknown.any():
+            missing.add(f"不整合「{label}」の面が定まらない範囲があります。")
+        with np.errstate(invalid="ignore"):
+            above = pending & (terrain >= surface)
+        _walk_package(grid, above, terrain, strat, orders, surfaces, top, upper, missing)
+        pending &= ~above & ~unknown
+        top = lower
+    _walk_package(grid, pending, terrain, strat, orders, surfaces, top, bottom, missing)
+    return grid, sorted(missing)
+
+
+def _unconformities_latest_first(strat, orders):
+    """``(label, upper order, lower order)`` of the unconformities, latest event first."""
+    found = [
+        c for c in strat["contacts"]
+        if c["relation"] == UNCONFORMABLE and len([u for u in c["units"] if u in orders]) == 2
+    ]
+    found.sort(key=lambda c: -c["priority"])
+    return [(c["label"], *sorted(orders[u] for u in c["units"])) for c in found]
+
+
+def _walk_package(grid, pixels, terrain, strat, orders, surfaces, top, bottom, missing):
+    """Give ``pixels`` their unit among orders ``top`` to ``bottom`` (conformable contacts only)."""
+    below = {}  # upper order -> (lower order, contact label); the nearest lower unit wins
+    for contact in strat["contacts"]:
+        if contact["relation"] != CONFORMABLE or len(contact["units"]) != 2:
+            continue
+        upper, lower = sorted(orders.get(u, NO_UNIT) for u in contact["units"])
+        if top <= upper and lower <= bottom and (upper not in below or lower < below[upper][0]):
+            below[upper] = (lower, contact["label"])
+    pending, current = pixels.copy(), top
+    while current < bottom and pending.any():
+        if current not in below or surfaces.get(below[current][1]) is None:
+            missing.add(f"順序 {current} の層の下位境界がないため、下の層を決められません。")
+            return
+        lower, label = below[current]
+        surface = surfaces[label]
+        with np.errstate(invalid="ignore"):
+            here = pending & (terrain >= surface)
+        grid[here] = current
+        unknown = pending & ~np.isfinite(surface)
+        if unknown.any():
+            missing.add(f"境界「{label}」の面が定まらない範囲があります。")
+        pending &= ~here & ~unknown
+        current = lower
+    grid[pending] = current
+
+
+def unit_legend(unit_grid, terrain, strat):
+    """Units youngest first with their pixel count and share of the ground that has data."""
+    total = max(int(np.isfinite(terrain).sum()), 1)
+    counts = [(u, int((unit_grid == u["order"]).sum())) for u in sorted(strat["units"], key=lambda u: u["order"])]
+    return [
+        {"id": u["order"], "label": u["label"], "colour": u.get("colour"), "pixels": n, "share": round(n / total, 4)}
+        for u, n in counts
+    ]
+
+
+# ----------------------------------------------------------------------
 # Composition
 # ----------------------------------------------------------------------
 def compose(terrain, x, y, rows, strat, fit, reversed_labels=(), neighbours=4):
@@ -337,7 +432,8 @@ def compose(terrain, x, y, rows, strat, fit, reversed_labels=(), neighbours=4):
         dict: ``plan``, ``warnings`` and ``contacts``: per label ``stratum`` and ``delta_z``
         (NaN where cut or missing), ``valid``, ``eroded`` (cut by an unconformity),
         ``band`` (union of the dividing faults' bands), ``blocks``, ``eroded_share``,
-        ``outside_hull`` (valid pixels reached only by extrapolation) and its share.
+        ``outside_hull`` (valid pixels reached only by extrapolation) and its share; also
+        ``unit_grid`` and ``unit_legend`` (see ``classify_units`` and ``unit_legend``).
 
     Raises:
         ValueError: the plan has errors (the messages, one per line).
@@ -356,7 +452,12 @@ def compose(terrain, x, y, rows, strat, fit, reversed_labels=(), neighbours=4):
         eroded = _eroded_mask(label, grid, grids, plan["cuts"], warnings)
         band = _band_mask(label, terrain, grids, plan["splits"], neighbours)
         out[label] = _contact_result(contacts[label], grid, terrain, eroded, band, surfaces[label][1], used[label], (x, y))
-    return {"plan": plan, "warnings": warnings, "contacts": out}
+    units, missing = classify_units(terrain, strat, plan, grids)
+    warnings.extend(f"地層ポリゴン: {reason}" for reason in missing)
+    return {
+        "plan": plan, "warnings": warnings, "contacts": out,
+        "unit_grid": units, "unit_legend": unit_legend(units, terrain, strat),
+    }
 
 
 def _eroded_mask(label, grid, grids, cuts, warnings):

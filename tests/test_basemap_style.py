@@ -18,12 +18,12 @@ from qgis.core import (  # noqa: E402
     QgsApplication,
     QgsCoordinateReferenceSystem,
     QgsFeature,
+    QgsFeatureRequest,
     QgsGeometry,
     QgsPointXY,
     QgsProject,
     QgsRasterLayer,
     QgsRectangle,
-    QgsRenderContext,
     QgsVectorLayer,
 )
 
@@ -43,63 +43,52 @@ def _contour_layer(values):
     return layer
 
 
-def _kind(layer, value):
-    """``(colour, width mm)`` of the symbol the renderer gives to ``ELEV = value``."""
-    renderer = layer.renderer()
-    renderer.startRender(QgsRenderContext(), layer.fields())
-    try:
-        feature = next(f for f in layer.getFeatures() if abs(f["ELEV"] - value) < 1e-9)
-        symbols = renderer.symbolsForFeature(feature, QgsRenderContext())
-    finally:
-        renderer.stopRender(QgsRenderContext())
-    return symbols[0].color().name(), symbols[0].width()
+def _classes(values, interval=10.0, index_interval=50.0, aux=1.0):
+    """``{role: elevations}`` as the OGR filters of ``contour_classes`` split them."""
+    layer = _contour_layer(values)
+    found = {}
+    for role, _, expression in bg.contour_classes(interval, index_interval, aux):
+        layer.setSubsetString("")
+        request = QgsFeatureRequest().setFilterExpression(expression)
+        found[role] = sorted(f["ELEV"] for f in layer.getFeatures(request))
+    return found
 
 
 class ContourClassTest(unittest.TestCase):
     def test_three_classes_with_pale_colours_and_widths(self):
-        values = [50.0, 100.0, 10.0, 60.0, 1.0, 51.0, 9.0]
-        layer = _contour_layer(values)
-        bg.style_contour_layer(layer, 50.0, main_interval=10.0, aux_interval=1.0)
-        self.assertEqual(_kind(layer, 100.0), ("#666666", 0.30))
-        self.assertEqual(_kind(layer, 50.0), ("#666666", 0.30))
-        self.assertEqual(_kind(layer, 10.0), ("#999999", 0.18))
-        self.assertEqual(_kind(layer, 60.0), ("#999999", 0.18))
-        self.assertEqual(_kind(layer, 1.0), ("#c8c8c8", 0.08))
-        self.assertEqual(_kind(layer, 51.0), ("#c8c8c8", 0.08))
-        self.assertEqual(_kind(layer, 9.0), ("#c8c8c8", 0.08))
-        self.assertEqual(len(layer.renderer().rootRule().children()), 3)
+        found = _classes([50.0, 100.0, 10.0, 60.0, 1.0, 51.0, 9.0])
+        self.assertEqual(found, {"index": [50.0, 100.0], "main": [10.0, 60.0], "aux": [1.0, 9.0, 51.0]})
+        for role, style in (("index", ("#666666", 0.30)), ("main", ("#999999", 0.18)), ("aux", ("#adadad", 0.08))):
+            layer = _contour_layer([50.0])
+            bg.style_contour_layer(layer, role)
+            symbol = layer.renderer().symbol()
+            self.assertEqual((symbol.color().name(), symbol.width()), style)
+            self.assertEqual(bg.contour_role(layer), role)
 
     def test_without_aux_there_are_two_classes(self):
-        layer = _contour_layer([50.0, 10.0, 20.0])
-        bg.style_contour_layer(layer, 50.0, main_interval=10.0, aux_interval=None)
-        self.assertEqual(len(layer.renderer().rootRule().children()), 2)
-        self.assertEqual(_kind(layer, 20.0), ("#999999", 0.18))
+        self.assertEqual(list(_classes([50.0, 10.0], aux=None)), ["index", "main"])
+
+    def test_equal_main_and_index_intervals_make_no_empty_class(self):
+        self.assertEqual(list(_classes([50.0], interval=50.0, index_interval=50.0)), ["index", "aux"])
 
     def test_floating_point_error_does_not_change_the_class(self):
         # 3 * 0.1 style error: 30 m written as 29.999999999999996, 50 as 50.00000000000001.
-        values = [29.999999999999996, 50.00000000000001, 100.00000000000001, 0.1 * 3 * 100]
-        layer = _contour_layer(values)
-        bg.style_contour_layer(layer, 50.0, main_interval=10.0, aux_interval=1.0)
-        self.assertEqual(_kind(layer, 29.999999999999996)[0], "#999999")
-        self.assertEqual(_kind(layer, 50.00000000000001)[0], "#666666")
-        self.assertEqual(_kind(layer, 100.00000000000001)[0], "#666666")
+        found = _classes([29.999999999999996, 50.00000000000001, 100.00000000000001])
+        self.assertEqual((len(found["main"]), len(found["index"])), (1, 2))
 
     def test_non_integer_intervals_work(self):
-        layer = _contour_layer([2.5, 5.0, 1.25, 7.5])
-        bg.style_contour_layer(layer, 5.0, main_interval=2.5, aux_interval=1.25)
-        self.assertEqual(_kind(layer, 5.0)[0], "#666666")
-        self.assertEqual(_kind(layer, 2.5)[0], "#999999")
-        self.assertEqual(_kind(layer, 1.25)[0], "#c8c8c8")
-        self.assertEqual(_kind(layer, 7.5)[0], "#999999")
+        found = _classes([2.5, 5.0, 1.25, 7.5], interval=2.5, index_interval=5.0, aux=1.25)
+        self.assertEqual(found, {"index": [5.0], "main": [2.5, 7.5], "aux": [1.25]})
 
-    def test_label_modes_follow_the_classes(self):
-        layer = _contour_layer([50.0])
-        bg.style_contour_layer(layer, 50.0, label_mode=bg.LABEL_INDEX, main_interval=10.0, aux_interval=1.0)
-        index_filter = layer.labeling().rootRule().children()[0].filterExpression()
-        bg.style_contour_layer(layer, 50.0, label_mode=bg.LABEL_MAIN, main_interval=10.0, aux_interval=1.0)
-        main_filter = layer.labeling().rootRule().children()[0].filterExpression()
-        self.assertIn("50.0", index_filter)
-        self.assertIn("10.0", main_filter)
+    def test_labels_follow_the_mode_and_the_class(self):
+        for mode, labelled in ((bg.LABEL_INDEX, ["index"]), (bg.LABEL_MAIN, ["index", "main"]), (bg.LABEL_NONE, [])):
+            made = []
+            for role in ("index", "main", "aux"):
+                layer = _contour_layer([50.0])
+                bg.style_contour_layer(layer, role, label_mode=mode)
+                if layer.labelsEnabled():
+                    made.append(role)
+            self.assertEqual(made, labelled, mode)
 
 
 class RoadStyleTest(unittest.TestCase):
@@ -150,16 +139,29 @@ class GeneratedBasemapTest(unittest.TestCase):
     def _elevations(self, layer):
         return sorted({round(f["ELEV"], 6) for f in layer.getFeatures()})
 
-    def test_one_contour_run_at_the_smallest_interval(self):
-        with_aux = bg.generate_contours(self.dem, interval=10.0, index_interval=50.0, aux_interval=1.0)
-        levels = self._elevations(with_aux)
-        self.assertEqual(levels[:3], [1.0, 2.0, 3.0])
-        self.assertEqual(len(with_aux.renderer().rootRule().children()), 3)
-        self.assertIn("1m", with_aux.name())
+    def test_one_contour_run_is_split_into_three_layers(self):
+        layers = bg.generate_contours(self.dem, interval=10.0, index_interval=50.0, aux_interval=1.0)
+        self.assertEqual([l.name() for l in layers], ["Contours_50m", "Contours_10m", "Contours_1m"])
+        self.assertEqual([bg.contour_role(l) for l in layers], ["index", "main", "aux"])
+        self.assertEqual(self._elevations(layers[0]), [50.0, 100.0])
+        self.assertEqual(self._elevations(layers[1])[:3], [10.0, 20.0, 30.0])
+        self.assertEqual(self._elevations(layers[2])[:3], [1.0, 2.0, 3.0])
+        self.assertEqual(len({l.source().split("|")[0] for l in layers}), 1)  # one file
 
         without = bg.generate_contours(self.dem, interval=10.0, index_interval=50.0)
-        self.assertEqual(self._elevations(without)[:3], [10.0, 20.0, 30.0])
-        self.assertEqual(len(without.renderer().rootRule().children()), 2)
+        self.assertEqual([l.name() for l in without], ["Contours_50m", "Contours_10m"])
+
+    def test_saved_layers_keep_their_lines_and_role_and_aux_starts_hidden(self):
+        project = QgsProject.instance()
+        project.clear()
+        folder = os.path.join(self.tmp, "out")
+        bg.generate_basemap(self.dem, bg.BasemapOptions(fetch_roads=False), folder)
+        nodes = project.layerTreeRoot().findGroup("Basemap").findLayers()
+        self.assertEqual([n.layer().name() for n in nodes], ["Contours_50m", "Contours_10m", "Contours_1m"])
+        self.assertEqual([bg.contour_role(n.layer()) for n in nodes], ["index", "main", "aux"])
+        self.assertEqual([n.itemVisibilityChecked() for n in nodes], [True, True, False])
+        self.assertEqual(self._elevations(nodes[0].layer()), [50.0, 100.0])
+        self.assertNotIn(50.0, self._elevations(nodes[2].layer()))
 
     def test_bad_intervals_are_refused(self):
         with self.assertRaisesRegex(ValueError, "補助曲線"):
@@ -182,13 +184,13 @@ class GeneratedBasemapTest(unittest.TestCase):
         self.assertEqual(root.children()[0].name(), "Basemap")  # index 0, above the background
         group = root.findGroup("Basemap")
         names = [n.layer().name() for n in group.findLayers()]
-        self.assertEqual(len(names), 2, names)
+        self.assertEqual(len(names), 4, names)
         self.assertTrue(names[0].startswith("Roads"), names)
         self.assertTrue(names[1].startswith("Contours"), names)
         self.assertFalse(result.roads_missing or first.roads_missing)
         # The first run's layers are not left behind in the project.
         self.assertTrue(first_ids.isdisjoint(project.mapLayers().keys()))
-        self.assertEqual(len(project.mapLayers()), 3)  # background, roads, contours
+        self.assertEqual(len(project.mapLayers()), 5)  # background, roads, three contours
         self.assertFalse(hasattr(bg, "generate_hillshade"))
         self.assertFalse(hasattr(bg.BasemapOptions(), "hillshade"))
 

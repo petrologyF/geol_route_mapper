@@ -40,8 +40,10 @@ class TestReviewAndDem(unittest.TestCase):
 
     def test_contours_use_pale_greys_never_black(self):
         layer = QgsVectorLayer("LineString?crs=EPSG:6676&field=ELEV:double", "c", "memory")
-        basemap_generator.style_contour_layer(layer)
-        colours = {r.symbol().color().name() for r in layer.renderer().rootRule().children()}
+        colours = set()
+        for role in ("index", "main"):
+            basemap_generator.style_contour_layer(layer, role)
+            colours.add(layer.renderer().symbol().color().name())
         self.assertEqual(colours, {"#666666", "#999999"})
 
 

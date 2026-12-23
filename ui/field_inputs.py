@@ -4,7 +4,6 @@
 import json
 
 from qgis.core import QgsCoordinateTransform, QgsPointXY, QgsProject, QgsRectangle
-from qgis.gui import QgsMapCanvas
 from qgis.PyQt.QtCore import QEvent
 from qgis.PyQt.QtGui import QKeySequence
 from qgis.PyQt.QtWidgets import (
@@ -19,6 +18,7 @@ from qgis.PyQt.QtWidgets import (
 )
 from qgis.gui import QgsCollapsibleGroupBox
 
+from ..core import map_layers
 from ..core.attitude import (
     dip_direction_choices,
     format_japanese,
@@ -33,7 +33,7 @@ from .outcrop_table import COL_DIP, COL_ENABLED, COL_KIND, COL_LABEL, COL_STRIKE
 from ..core.azimuth import azimuth_correction
 from ..core.outcrop_points import publish_azimuth_correction, refresh_input_symbols
 from ..core.boundary_rows import KIND_ATTITUDE, KIND_TEXT, infer_kind
-from .outcrop_marks import MarkHover, OutcropMarks
+from ..core.stratigraphy import unit_colour_map
 
 MIN_ROWS = 3
 LARGE_DEM_CELLS = 25_000_000
@@ -75,8 +75,6 @@ class FieldInputMixin:
     def _setup_field_inputs(self):
         self._restoring = False
         self._applying_notation = False
-        self._mark_item = None
-        self._mark_hover = None
         project = QgsProject.instance()
         project.writeProject.connect(self._save_inputs)
         project.readProject.connect(self._on_project_read)
@@ -229,7 +227,6 @@ class FieldInputMixin:
         self._section_path = None
         self._painted = set()
         self.st_compare_legend.setText("")
-        self._clear_bands()
         self._restoring = True
         try:
             self._set_widget_values(self._defaults)
@@ -448,35 +445,15 @@ class FieldInputMixin:
         turn = azimuth_correction(self.st_declination.value(), x, y, crs)
         return {
             "x": x, "y": y, "kind": kind, "kind_text": KIND_TEXT[kind], "label": label, "row": row + 1,
-            "dip": dip, "z": z, "strike_text": "" if strike is None else f"{strike:g}",
+            "dip": dip, "z": z, "measured_strike": strike,
             "strike": None if strike is None else (strike + turn) % 360.0,
         }
 
-    def _clear_markers(self):
-        item, self._mark_item = self._mark_item, None
-        hover, self._mark_hover = self._mark_hover, None
-        if hover is not None:
-            hover.release()
-        if item is not None:
-            item.scene().removeItem(item)
-
     def _refresh_markers(self, *_):
-        canvas = self.iface.mapCanvas()
-        if not isinstance(canvas, QgsMapCanvas):
-            return
-        marks = self._entered_marks() if self.isVisible() else []
-        if not marks:
-            self._clear_markers()
-            return
-        if self._mark_item is None:
-            self._mark_item = OutcropMarks(canvas)
-            self._mark_hover = MarkHover(canvas, self._mark_item)
-        transform = QgsCoordinateTransform(
-            self._model_crs(), canvas.mapSettings().destinationCrs(), QgsProject.instance()
-        )
-        for mark in marks:
-            mark["point"] = transform.transform(QgsPointXY(mark["x"], mark["y"]))
-        self._mark_item.set_marks(marks)
+        """Keep the outcrop layer in step with the table."""
+        marks = self._entered_marks()
+        colours = unit_colour_map(self.stratigraphy()) if marks else None
+        map_layers.sync_entered(marks, self._model_crs(), colours)
 
     # -- what the run button will do --------------------------------------
     def _update_run_status(self, *_):

@@ -15,10 +15,10 @@ import test_api_operations as ops  # noqa: E402  (starts QGIS)
 from test_api_operations import ApiTestCase, no_dialogs  # noqa: E402
 import fold_synth as fs  # noqa: E402
 
-from qgis.core import QgsRasterLayer, QgsVectorLayer  # noqa: E402
+from qgis.core import QgsFeature, QgsFillSymbol, QgsPrintLayout, QgsSingleSymbolRenderer, QgsLayoutItemLabel, QgsLayoutItemMap, QgsRasterLayer, QgsVectorLayer  # noqa: E402
 from qgis.PyQt.QtWidgets import QApplication  # noqa: E402
 
-from geol_route_mapper.core import composition, surface_cutting, trial_groups  # noqa: E402
+from geol_route_mapper.core import map_legend, composition, surface_cutting, trial_groups  # noqa: E402
 from geol_route_mapper.core.structure_modeler import extract_stratum_contours_and_boundary  # noqa: E402
 from geol_route_mapper.core.trials import load_trial_json, next_trial_index  # noqa: E402
 
@@ -121,6 +121,146 @@ class TestUnconformityResult(CompositionCase):
         self.assertEqual(record["dem"]["size_px"], [50, 50])
         self.assertEqual(sorted(c["target"] for c in record["cuts"]), ["P/Q", "Q/R", "Y1/Y2"])
         self.assertEqual(record["executed_by"], "api")
+
+    def test_unit_polygons_lie_under_the_lines_and_report_their_area(self):
+        names = self.names_in("Composite_01")
+        self.assertEqual(names[-1], "Geology_Polygons_Composite_01")
+        layer = self.layer_named("Geology_Polygons_Composite_01")
+        labels = [u["label"] for u in self.result["units"]]
+        self.assertEqual(labels, ["Y1", "Y2", "P", "Q", "R"][: len(labels)])
+        total = sum(f.geometry().area() for f in layer.getFeatures())
+        self.assertAlmostEqual(total, sum(u["area_m2"] for u in self.result["units"]), delta=total * 0.01)
+        styles = set()
+        for label in ("U", "P-Q"):  # an unconformity is drawn like any other boundary
+            symbol = self.layer_named(f"Geologic_Boundary_{label}_Composite_01").renderer().symbol()
+            styles.add((symbol.symbolLayer(0).layerType(), symbol.color().name(), symbol.width()))
+        self.assertEqual(styles, {("SimpleLine", "#111111", 0.3)})
+
+    def test_the_print_layout_gets_a_legend_beside_a_narrower_map(self):
+        plain = self.assert_ok(self.api.plan_print_layout(scale=10000, dem="FoldDEM", legend=False))
+        made = self.assert_ok(self.api.create_print_layout(scale=10000, dem="FoldDEM", title="Test map"))
+        layout = self.project.layoutManager().layoutByName(made["layout_name"])
+        self.addCleanup(self.project.layoutManager().removeLayout, layout)
+        texts = [i.text() for i in layout.items() if isinstance(i, QgsLayoutItemLabel)]
+        texts = [text.replace("\n", "") for text in texts]
+        for text in ("Test map", "Y1", "地層（上が新しい）", "縮尺 1:10,000", "凡例　Symbols", "層理面の走向及び傾斜"):
+            self.assertIn(text, texts)
+        maps = [i for i in layout.items() if isinstance(i, QgsLayoutItemMap)]
+        self.assertEqual(maps[0].sizeWithUnits().width(), 210.0 - 36.0 - map_legend.PANEL_MM)
+        self.assertGreaterEqual(made["pages"], plain["pages"])
+
+    def test_a_record_without_the_polygons_key_draws_them(self):
+        record = json.load(open(self.result["composition_path"], encoding="utf-8"))
+        del record["polygons"]
+        self.assertTrue(composition.options_of(record)["polygons"])
+
+    def test_a_subtitle_alone_and_a_restyled_polygon_layer_still_print(self):
+        layer = self.layer_named("Geology_Polygons_Composite_01")
+        self.addCleanup(layer.setRenderer, layer.renderer().clone())
+        layer.setRenderer(QgsSingleSymbolRenderer(QgsFillSymbol.createSimple({})))
+        self.assertEqual(map_legend.legend_entries(self.project)["units"], [])
+        made = self.assert_ok(self.api.create_print_layout(scale=10000, dem="FoldDEM", subtitle="Sheet 1", legend=False))
+        layout = self.project.layoutManager().layoutByName(made["layout_name"])
+        self.addCleanup(self.project.layoutManager().removeLayout, layout)
+        self.assertIn("Sheet 1", [i.text() for i in layout.items() if isinstance(i, QgsLayoutItemLabel)])
+
+    def test_a_long_title_gets_room_to_wrap(self):
+        short, long = "Map", "デモ C　褶曲・不整合・断層と向斜を含む長い図名"
+        self.assertGreater(map_legend.text_block(long, 15, 56.0)[1], map_legend.text_block(short, 15, 56.0)[1])
+
+    def test_wrapped_lines_fit_and_keep_words_and_brackets(self):
+        for ja, en in map_legend.SYMBOLS.values():
+            for text, size in ((ja, map_legend.TEXT_JA), (en, map_legend.TEXT_EN)):
+                lines = map_legend.wrap(text, size, 40.0)
+                metrics, mm = map_legend._metrics(size)
+                self.assertTrue(all(metrics.horizontalAdvance(line) * mm <= 40.0 for line in lines), lines)
+                self.assertEqual("".join(lines).replace(" ", ""), text.replace(" ", ""))
+        self.assertIn("certain,", " ".join(map_legend.wrap(map_legend.SYMBOLS["contact"][1], 6.5, 40.0)).split())
+        contact = map_legend.SYMBOLS["contact"][0]
+        metrics, mm = map_legend._metrics(map_legend.TEXT_JA)  # fonts differ: just too narrow for one line
+        ja = map_legend.wrap(contact, map_legend.TEXT_JA, metrics.horizontalAdvance(contact) * mm - 1.0)
+        self.assertEqual(ja[-1], "（存在確実，位置正確）")
+        for width in range(30, 70):
+            lines = map_legend.wrap("デモ　褶曲・不整合・断層", 15, float(width))
+            self.assertFalse([line for line in lines if line.startswith("・")], (width, lines))
+            metrics, mm = map_legend._metrics(15)
+            self.assertFalse([line for line in lines if metrics.horizontalAdvance(line) * mm > width], (width, lines))
+
+    def test_only_the_bedding_symbols_on_the_map_are_listed(self):
+        layer = QgsVectorLayer("Point?field=dip:double", "Attitudes_Test", "memory")
+        for dip, kinds in ((30.0, ["dipping"]), (0.0, ["dipping", "horizontal"]),
+                           (90.0, ["dipping", "horizontal", "vertical"]), (None, ["dipping", "horizontal", "vertical"])):
+            feature = QgsFeature(layer.fields())
+            feature.setAttributes([dip])
+            layer.dataProvider().addFeatures([feature])
+            self.assertEqual(map_legend.legend_entries(self.project, [layer])["symbols"], kinds)
+
+    def test_the_print_tab_puts_its_title_on_the_layout(self):
+        dock = self.dock
+        dock._refresh_export_list()
+        dock._tick_export_layers(lambda item: True)
+        dock.pr_scale.setCurrentText("1:10000")
+        dock.pr_title.setText("Panel title")
+        before = {layout.name() for layout in self.project.layoutManager().printLayouts()}
+        with no_dialogs():
+            dock._on_create_print_layout()
+        made = [l for l in self.project.layoutManager().printLayouts() if l.name() not in before]
+        self.assertEqual(len(made), 1)
+        self.addCleanup(self.project.layoutManager().removeLayout, made[0])
+        self.assertIn("Panel title", [i.text() for i in made[0].items() if isinstance(i, QgsLayoutItemLabel)])
+
+    def panel_labels(self, entries, page=(297.0, 210.0)):
+        layout = QgsPrintLayout(self.project)
+        layout.initializeDefaults()
+        map_legend.add_panel(layout, 0, page, 18.0, "T", None, 5000, entries)
+        labels = [i for i in layout.items() if isinstance(i, QgsLayoutItemLabel)]
+        return layout, sorted(labels, key=lambda i: i.positionWithUnits().y())
+
+    def test_a_long_column_says_what_the_legend_left_out(self):
+        entries = {"units": [(f"U{i}", "#cccccc") for i in range(40)], "symbols": list(map_legend.SYMBOLS)}
+        layout, labels = self.panel_labels(entries)
+        texts = [i.text().replace("\n", "") for i in labels]
+        self.assertTrue(any(t.startswith("ほか ") for t in texts))
+        for ja, _ in map_legend.SYMBOLS.values():
+            self.assertIn(ja, texts)
+
+    def test_the_legend_text_neither_overlaps_nor_leaves_the_page(self):
+        entries = {"units": [("美濃帯の付加コンプレックス（混在岩相）" * 2, "#cccccc")] * 1 + [("P", "#dddddd")],
+                   "symbols": list(map_legend.SYMBOLS)}
+        layout, labels = self.panel_labels(entries, (420.0, 297.0))
+        column = [i for i in labels if i.text() not in ("35", "P")]
+        for above, below in zip(column, column[1:]):
+            self.assertLessEqual(above.positionWithUnits().y() + above.sizeWithUnits().height(),
+                                 below.positionWithUnits().y() + 0.01, (above.text(), below.text()))
+        for item in labels:
+            self.assertLessEqual(item.positionWithUnits().y() + item.sizeWithUnits().height(), 297.0 - 18.0 + 0.01)
+
+    def test_a_long_unit_name_is_written_beside_its_box_only(self):
+        name = "美濃帯の付加コンプレックス"
+        entries = {"units": [(name, "#cccccc")], "symbols": []}
+        layout = QgsPrintLayout(self.project)
+        layout.initializeDefaults()
+        map_legend.add_panel(layout, 0, (297.0, 210.0), 18.0, "T", None, 5000, entries)
+        texts = [i.text().replace("\n", "") for i in layout.items() if isinstance(i, QgsLayoutItemLabel)]
+        self.assertEqual(texts.count(name), 1)
+
+    def test_a_reloaded_composition_draws_the_same_polygons(self):
+        def areas(group_name):
+            layer = self.layer_named(f"Geology_Polygons_{group_name}")
+            return sorted((f["unit_label"], round(f.geometry().area())) for f in layer.getFeatures())
+
+        with no_dialogs():
+            again = self.assert_ok(self.api.reload_composition(json_path=self.result["composition_path"]))
+        self.addCleanup(trial_groups.remove_trial, self.project.layerTreeRoot().findGroup(again["group_name"]))
+        self.assertEqual(areas(again["group_name"]), areas("Composite_01"))
+
+    def test_polygons_can_be_left_out(self):
+        with no_dialogs():
+            result = self.assert_ok(self.api.run_stratigraphy_model(
+                dem="FoldDEM", smoothness="local", polygons=False, save_json=False
+            ))
+        self.addCleanup(trial_groups.remove_trial, self.project.layerTreeRoot().findGroup(result["group_name"]))
+        self.assertFalse([n for n in self.names_in(result["group_name"]) if n.startswith("Geology_Polygons")])
 
     def test_no_line_is_drawn_where_a_surface_is_cut(self):
         case = self.case

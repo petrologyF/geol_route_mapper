@@ -19,9 +19,7 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsCoordinateTransform,
     QgsProject,
-    QgsWkbTypes,
 )
-from qgis.gui import QgsMapCanvas, QgsRubberBand
 
 from ..core import trial_groups
 from ..core.azimuth import azimuth_correction, corrected_params
@@ -288,34 +286,12 @@ class ExtraToolsMixin:
                 self._mark_error_widgets(*(getattr(self, a, None) for a in attrs))
                 return
 
-    # -- lines and rectangles kept on the map ------------------------------
-    def _band(self, attribute, geometry_type, color):
-        canvas = self.iface.mapCanvas()
-        if not isinstance(canvas, QgsMapCanvas):
-            return None
-        band = getattr(self, attribute, None)
-        if band is None:
-            band = QgsRubberBand(canvas, geometry_type)
-            band.setColor(QColor(color))
-            band.setFillColor(QColor(0, 0, 0, 0))
-            band.setWidth(2)
-            setattr(self, attribute, band)
-        band.reset(geometry_type)
-        return band
-
+    # -- coordinates -------------------------------------------------------
     def _to_canvas(self, authid):
         return QgsCoordinateTransform(
             QgsCoordinateReferenceSystem(authid),
             self.iface.mapCanvas().mapSettings().destinationCrs(),
             QgsProject.instance(),
         )
-
-    def _clear_bands(self):
-        for attribute, geometry_type in (
-            ("_range_band", QgsWkbTypes.PolygonGeometry),
-        ):
-            band = getattr(self, attribute, None)
-            if band is not None:
-                band.reset(geometry_type)
 
     # -- preview of the two-outcrop curve ----------------------------------

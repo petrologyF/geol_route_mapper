@@ -1,6 +1,8 @@
 # -*- coding: utf-8 -*-
 """Choose a processing rectangle: drag on the map, draw a polygon, use the map view, or the whole DEM."""
 
+import uuid
+
 from qgis.core import (
     Qgis,
     QgsCoordinateReferenceSystem,
@@ -12,9 +14,7 @@ from qgis.core import (
     QgsRectangle,
     QgsWkbTypes,
 )
-from qgis.gui import QgsMapCanvas, QgsRubberBand
-from qgis.PyQt.QtCore import Qt, pyqtSignal
-from qgis.PyQt.QtGui import QColor
+from qgis.PyQt.QtCore import pyqtSignal
 from qgis.PyQt.QtWidgets import (
     QHBoxLayout,
     QLabel,
@@ -23,13 +23,13 @@ from qgis.PyQt.QtWidgets import (
     QWidget,
 )
 
+from ..core import map_layers
 from ..core.utils import LOG_TAG, crs_text, notify_user
 from .theme import icon_button
 from .map_tools import PolygonTool, RectangleTool
 
 WHOLE_DEM_TEXT = "DEM 全体"
 POLYGON_NOTE = "外接四角形で処理（多角形外も出力対象）"
-FRAME_COLOUR = QColor(120, 120, 120, 200)
 
 
 def extent_size_km(extent):
@@ -47,15 +47,6 @@ def extent_size_km(extent):
         QgsPointXY(mid_x, rect.yMinimum()), QgsPointXY(mid_x, rect.yMaximum())
     )
     return width / 1000.0, height / 1000.0
-
-
-def _remove_band(holder):
-    band, canvas = holder.pop("band", None), holder.get("canvas")
-    if band is not None and canvas is not None:
-        try:
-            canvas.scene().removeItem(band)
-        except RuntimeError:  # the canvas is already gone
-            pass
 
 
 class RangeSelector(QWidget):
@@ -78,7 +69,7 @@ class RangeSelector(QWidget):
         self.crs_provider = crs_provider
         self.extent = None
         self.polygon = None
-        self._frame = {}  # canvas and band
+        self.frame_key = uuid.uuid4().hex[:8]
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -142,45 +133,14 @@ class RangeSelector(QWidget):
             f"{self.base_title}: {done}（約 {east_west:.1f} km × {north_south:.1f} km）{note}"
         )
 
-    # -- the dotted frame on the map ---------------------------------------
-    def _canvas(self):
-        canvas = self.iface.mapCanvas() if self.iface is not None else None
-        return canvas if isinstance(canvas, QgsMapCanvas) else None
-
-    def _drop_band(self):
-        _remove_band(self._frame)
-
+    # -- the dotted outline on the map --------------------------------------
     def _show_frame(self):
-        self._drop_band()
-        canvas = self._canvas()
-        if self.extent is None or canvas is None:
-            return
-        rect, authid = self.extent
-        source = QgsCoordinateReferenceSystem(authid)
-        if not source.isValid():
-            return
-        transform = QgsCoordinateTransform(
-            source, canvas.mapSettings().destinationCrs(), QgsProject.instance()
-        )
-        band = QgsRubberBand(canvas, QgsWkbTypes.PolygonGeometry)
-        band.setColor(FRAME_COLOUR)
-        band.setFillColor(QColor(0, 0, 0, 0))
-        band.setWidth(1)
-        band.setLineStyle(Qt.DotLine)
-        self._frame.update(canvas=canvas, band=band)
-        polygon = self._polygon_geometry()
-        if polygon is not None:
-            polygon.transform(transform)
-            band.setToGeometry(polygon, None)
-            return
-        rect = transform.transformBoundingBox(rect)
-        for x, y in (
-            (rect.xMinimum(), rect.yMinimum()),
-            (rect.xMaximum(), rect.yMinimum()),
-            (rect.xMaximum(), rect.yMaximum()),
-            (rect.xMinimum(), rect.yMaximum()),
-        ):
-            band.addPoint(QgsPointXY(x, y))
+        """Keep this range in the "Target range" layer (a guide: not printed or exported)."""
+        geometry = authid = None
+        if self.extent is not None and QgsCoordinateReferenceSystem(self.extent[1]).isValid():
+            rect, authid = self.extent
+            geometry = self._polygon_geometry() or QgsGeometry.fromRect(rect)
+        map_layers.sync_range(self.frame_key, self.base_title, geometry, authid)
 
     def _polygon_geometry(self):
         """The drawn polygon in the extent's CRS, or None."""
@@ -201,12 +161,12 @@ class RangeSelector(QWidget):
         self.changed.emit()
 
     def remove_frame(self):
-        """Take the frame off the map; the owner calls this before the widget goes away.
+        """Take the outline off the map; the owner calls this before the widget goes away.
 
         Not done from ``destroyed``: that signal can fire during garbage collection, where
         calling back into Python crashes.
         """
-        _remove_band(self._frame)
+        map_layers.sync_range(self.frame_key, self.base_title, None, None)
 
     def set_polygon(self, geometry, authid):
         """Use a drawn polygon: the range becomes its bounding box, the polygon is kept."""

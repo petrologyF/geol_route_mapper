@@ -235,6 +235,26 @@ class BasemapTabMixin:
         """Start folder for export dialogs."""
         return os.path.dirname(QgsProject.instance().fileName())
 
+    def _basemap_options(self):
+        """The panel's values: the button and the API build from the same ones."""
+        return BasemapOptions(
+            index_interval=self.bm_index_interval.value(),
+            contour_interval=self.bm_contour_interval.value(),
+            aux_interval=self.bm_aux_interval.value(),
+            aux_enabled=self.bm_aux_enabled.isChecked(),
+            label_mode=self.bm_label_mode.currentData(),
+            fetch_roads=self.bm_fetch_roads.isChecked(),
+            prefer_gsi=self.bm_road_source.currentData() == "gsi",
+        )
+
+    def _add_basemap_dems(self, run):
+        """Add the joined and filled DEMs of a basemap run to the project, hidden."""
+        if run.mosaic_dem is not None:
+            add_below(QgsProject.instance(), run.mosaic_dem, run.dem, visible=False)
+        if run.filled_dem is not None:
+            add_below(QgsProject.instance(), run.filled_dem, run.dem, visible=False)
+            self.bm_dem_combo.setLayer(run.filled_dem)
+
     def _on_run_basemap(self):
         """The button: say that it is working while the basemap is made."""
         label = self.bm_run_btn.text()
@@ -254,15 +274,7 @@ class BasemapTabMixin:
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            options = BasemapOptions(
-                index_interval=self.bm_index_interval.value(),
-                contour_interval=self.bm_contour_interval.value(),
-                aux_interval=self.bm_aux_interval.value(),
-                aux_enabled=self.bm_aux_enabled.isChecked(),
-                label_mode=self.bm_label_mode.currentData(),
-                fetch_roads=self.bm_fetch_roads.isChecked(),
-                prefer_gsi=self.bm_road_source.currentData() == "gsi",
-            )
+            options = self._basemap_options()
             run = build_basemap(
                 dem,
                 options,
@@ -274,11 +286,7 @@ class BasemapTabMixin:
                 extra_dems=self._extra_dems(),
             )
             result = run.result
-            if run.mosaic_dem is not None:
-                add_below(QgsProject.instance(), run.mosaic_dem, run.dem, visible=False)
-            if run.filled_dem is not None:
-                add_below(QgsProject.instance(), run.filled_dem, run.dem, visible=False)
-                self.bm_dem_combo.setLayer(run.filled_dem)
+            self._add_basemap_dems(run)
             notify_user(
                 self.iface,
                 "GeolRouteMapper",

@@ -37,8 +37,8 @@ class TestContourRange(unittest.TestCase):
         dataset = band = None
 
         interval = (high - low) / 10.0
-        layer = generate_contours(QgsRasterLayer(path, "dem"), interval=interval)
-        levels = [feature["ELEV"] for feature in layer.getFeatures()]
+        layers = generate_contours(QgsRasterLayer(path, "dem"), interval=interval)
+        levels = [feature["ELEV"] for layer in layers for feature in layer.getFeatures()]
         self.assertLess(min(levels), low + 2 * interval)
         self.assertGreater(max(levels), high - 2 * interval)
 

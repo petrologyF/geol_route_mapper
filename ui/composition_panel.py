@@ -46,7 +46,7 @@ class CompositionMixin:
         self._projected_dem_cache = (key, projected)
         return projected
 
-    def composition_inputs(self, dem, smoothness=None, integration=None, interval=None, declination_west_deg=None):
+    def composition_inputs(self, dem, smoothness=None, integration=None, interval=None, declination_west_deg=None, polygons=True):
         """``(projected DEM, stratigraphy, rows, options)`` from the panel (arguments override it)."""
         proj_dem = self._projected_dem(dem)
         rows = normalise_rows(self._read_boundary_outcrops())
@@ -59,6 +59,7 @@ class CompositionMixin:
             "contour_interval": self.st_contour_interval.value() if interval is None else float(interval),
             "declination_west_deg": west,
             "azimuth_correction_deg": azimuth_correction(west, rows[0][0], rows[0][1], proj_dem.crs()),
+            "polygons": bool(polygons),
         }
         return proj_dem, self.stratigraphy_for_run(), rows, options
 

@@ -9,6 +9,8 @@ from contextlib import contextmanager
 
 from qgis.core import QgsLayerTreeGroup, QgsMapLayer, QgsRasterLayer, QgsVectorLayer
 
+from .map_layers import is_guide
+
 
 def kind_of(layer):
     """``"vector"``, ``"raster"`` or ``"other"``."""
@@ -122,4 +124,7 @@ def only_these_visible(project, layers):
 
 def visible_layers(project):
     """Layers drawn now (their own box and all their groups are on), top to bottom."""
-    return [node.layer() for node in project.layerTreeRoot().findLayers() if node.isVisible() and node.layer()]
+    return [
+        node.layer() for node in project.layerTreeRoot().findLayers()
+        if node.isVisible() and node.layer() and not is_guide(node.layer())
+    ]

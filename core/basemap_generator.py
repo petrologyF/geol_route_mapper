@@ -21,20 +21,21 @@ from qgis.core import (
     QgsLineSymbol,
     QgsPalLayerSettings,
     QgsProject,
-    QgsRuleBasedLabeling,
-    QgsRuleBasedRenderer,
+    QgsSingleSymbolRenderer,
     QgsTextBufferSettings,
     QgsTextFormat,
     QgsVectorLayer,
+    QgsVectorLayerSimpleLabeling,
 )
 from qgis.PyQt.QtGui import QColor
 
+from .fonts import map_font
 from .dem import check_dem, fill_nodata, mosaic_dems, with_exact_range
 from .persistence import outputs_dir, persist_layers
 from .roads import fetch_osm_roads, set_credit
 from .structure_modeler import clip_dem_to_extent
 from .trials import default_trials_dir
-from . import trial_groups
+from . import layer_select, trial_groups
 from .utils import crs_text, ensure_projected_dem, log_info
 
 BASEMAP_GROUP_NAME = "Basemap"
@@ -49,8 +50,17 @@ LEGACY_BASEMAP_GROUP_NAMES = (
 # Pale grey styles for black-and-white printing and hand notes.
 INDEX_COLOUR, INDEX_WIDTH = "#666666", 0.30
 MAIN_COLOUR, MAIN_WIDTH = "#999999", 0.18
-AUX_COLOUR, AUX_WIDTH = "#C8C8C8", 0.08
+AUX_COLOUR, AUX_WIDTH = "#ADADAD", 0.08  # dark enough to survive a black-and-white print
 LABEL_COLOUR = "#555555"
+
+# Each class of contour is a layer of its own, so it can be switched and restyled by hand.
+ROLE_PROPERTY = "grm/contour_role"
+ROLE_INDEX, ROLE_MAIN, ROLE_AUX = "index", "main", "aux"
+ROLE_STYLES = {
+    ROLE_INDEX: (INDEX_COLOUR, INDEX_WIDTH),
+    ROLE_MAIN: (MAIN_COLOUR, MAIN_WIDTH),
+    ROLE_AUX: (AUX_COLOUR, AUX_WIDTH),
+}
 
 
 LABEL_NONE = "none"
@@ -67,23 +77,23 @@ def index_expression(field_name, interval):
 
 def apply_contour_labels(
     contour_layer,
-    index_interval=50.0,
     field_name="ELEV",
     mode=LABEL_INDEX,
     repeat_distance_mm=CONTOUR_LABEL_REPEAT_MM,
-    main_interval=10.0,
+    role=ROLE_INDEX,
 ):
-    """Label contours with their elevation, repeated along each line.
+    """Label the contours of one class with their elevation, repeated along each line.
 
     Args:
-        contour_layer (QgsVectorLayer): Contour line layer.
-        index_interval (float): Index contour interval (used when ``mode`` is index).
+        contour_layer (QgsVectorLayer): Contour line layer of one class.
         field_name (str): Elevation attribute field name.
-        mode (str): ``LABEL_NONE``, ``LABEL_INDEX`` (index contours only) or ``LABEL_MAIN``.
-        main_interval (float): Main contour interval (used when ``mode`` is main).
+        mode (str): ``LABEL_NONE``, ``LABEL_INDEX`` (index contours only) or
+            ``LABEL_MAIN`` (main and index contours).
         repeat_distance_mm (float): Distance between repeated labels on one line (mm).
+        role (str): Which class the layer holds; auxiliary contours are never labelled.
     """
-    if mode == LABEL_NONE:
+    labelled = {LABEL_INDEX: (ROLE_INDEX,), LABEL_MAIN: (ROLE_INDEX, ROLE_MAIN)}.get(mode, ())
+    if role not in labelled:
         contour_layer.setLabelsEnabled(False)
         contour_layer.setLabeling(None)
         contour_layer.triggerRepaint()
@@ -95,6 +105,7 @@ def apply_contour_labels(
     buffer.setColor(QColor("#FFFFFF"))
 
     text_format = QgsTextFormat()
+    text_format.setFont(map_font())
     text_format.setSize(8.0)
     text_format.setColor(QColor(LABEL_COLOUR))
     text_format.setBuffer(buffer)
@@ -120,73 +131,69 @@ def apply_contour_labels(
 
         settings.repeatDistanceUnit = QgsUnitTypes.RenderMillimeters
 
-    root = QgsRuleBasedLabeling.Rule(None)
-    rule = QgsRuleBasedLabeling.Rule(settings)
-    if mode == LABEL_INDEX:
-        rule.setFilterExpression(index_expression(field_name, index_interval))
-    elif mode == LABEL_MAIN:
-        rule.setFilterExpression(index_expression(field_name, main_interval))
-    root.appendChild(rule)
-    contour_layer.setLabeling(QgsRuleBasedLabeling(root))
+    contour_layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
     contour_layer.setLabelsEnabled(True)
     contour_layer.triggerRepaint()
 
 
-def style_contour_layer(
-    contour_layer,
-    index_interval=50.0,
-    field_name="ELEV",
-    label_mode=LABEL_INDEX,
-    main_interval=10.0,
-    aux_interval=None,
-):
-    """Classify contours into index, main and (optionally) auxiliary lines.
+def style_contour_layer(contour_layer, role=ROLE_INDEX, field_name="ELEV", label_mode=LABEL_INDEX):
+    """Give a layer holding one class of contour its line, labels and role mark."""
+    colour, width = ROLE_STYLES[role]
+    symbol = QgsLineSymbol.createSimple(
+        {"color": colour, "width": f"{width:.2f}", "line_style": "solid"}
+    )
+    contour_layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+    contour_layer.setCustomProperty(ROLE_PROPERTY, role)
+    apply_contour_labels(contour_layer, field_name=field_name, mode=label_mode, role=role)
+
+
+def contour_classes(interval, index_interval, aux_interval=None, field_name="ELEV"):
+    """``[(role, step in metres, OGR filter)]``, index first.
 
     Multiples of ``index_interval`` are index contours, other multiples of
-    ``main_interval`` are main contours, and the rest are auxiliary contours.
-    Without ``aux_interval`` there are only index and main contours. The
-    remainder test tolerates floating-point error.
-
-    Args:
-        contour_layer (QgsVectorLayer): Contour line layer.
-        index_interval (float): Index contour interval (default 50 m).
-        field_name (str): Elevation attribute field name.
-        label_mode (str): ``LABEL_NONE`` / ``LABEL_INDEX`` / ``LABEL_MAIN``.
-        main_interval (float): Main contour interval (default 10 m).
-        aux_interval (float, optional): Auxiliary contour interval, or None for none.
+    ``interval`` main contours, and the rest auxiliary ones. The remainder test
+    tolerates floating-point error. A class that cannot hold a line is left out.
     """
-    root_rule = QgsRuleBasedRenderer.Rule(None)
-
-    def add(symbol_colour, width, label, expression=None, otherwise=False):
-        symbol = QgsLineSymbol.createSimple(
-            {"color": symbol_colour, "width": f"{width:.2f}", "line_style": "solid"}
-        )
-        rule = QgsRuleBasedRenderer.Rule(symbol)
-        rule.setLabel(label)
-        if otherwise:
-            rule.setIsElse(True)
-        else:
-            rule.setFilterExpression(expression)
-        root_rule.appendChild(rule)
-
-    add(INDEX_COLOUR, INDEX_WIDTH, f"Index contour ({index_interval:g} m)",
-        index_expression(field_name, index_interval))
+    index = index_expression(field_name, index_interval)
+    main = index_expression(field_name, interval)
+    classes = [(ROLE_INDEX, index_interval, index)]
+    if index_interval != interval:
+        classes.append((ROLE_MAIN, interval, f"{main} AND NOT ({index})"))
     if aux_interval:
-        add(MAIN_COLOUR, MAIN_WIDTH, f"Main contour ({main_interval:g} m)",
-            index_expression(field_name, main_interval))
-        add(AUX_COLOUR, AUX_WIDTH, f"Auxiliary contour ({aux_interval:g} m)", otherwise=True)
-    else:
-        add(MAIN_COLOUR, MAIN_WIDTH, f"Main contour ({main_interval:g} m)", otherwise=True)
+        classes.append((ROLE_AUX, aux_interval, f"NOT ({main}) AND NOT ({index})"))
+    return classes
 
-    contour_layer.setRenderer(QgsRuleBasedRenderer(root_rule))
-    apply_contour_labels(
-        contour_layer,
-        index_interval=index_interval,
-        field_name=field_name,
-        mode=label_mode,
-        main_interval=main_interval,
-    )
-    contour_layer.triggerRepaint()
+
+def contour_role(layer):
+    """The contour class of a basemap layer, or "" for every other layer."""
+    return str(layer.customProperty(ROLE_PROPERTY, "") or "") if layer is not None else ""
+
+
+def print_contour_layers(project, layers, include):
+    """The layers a layout map draws, with the auxiliary contours added or left out.
+
+    ``layers`` None means "the visible ones". The auxiliary layer is hidden on
+    screen, so with ``include`` it joins the list whenever another contour layer
+    of its group is printed. Returns None (follow the canvas) when the project
+    has no auxiliary layer.
+    """
+    root = project.layerTreeRoot()
+    auxiliary = [l for l in project.mapLayers().values() if contour_role(l) == ROLE_AUX]
+    if not auxiliary:
+        return layers
+    drawn = layer_select.visible_layers(project) if layers is None else list(layers)
+    ids = {layer.id() for layer in drawn}
+    drawn = [layer for layer in drawn if contour_role(layer) != ROLE_AUX]
+    if not include:
+        return drawn
+    for layer in auxiliary:
+        node = root.findLayer(layer.id())
+        if node is None:
+            continue
+        siblings = [n.layerId() for n in node.parent().findLayers() if contour_role(n.layer())]
+        if ids.intersection(i for i in siblings if i != layer.id()):
+            drawn.append(layer)
+    return drawn
 
 
 def _run_contour(dem_path, interval, field_name, out_path, tolerance=0.0):
@@ -250,11 +257,10 @@ def generate_contours(
     label_mode=LABEL_INDEX,
     aux_interval=None,
 ):
-    """Generate styled contour lines from a DEM into a physical GeoPackage with the GDAL contour API.
+    """Generate contour layers from a DEM into a physical GeoPackage with the GDAL contour API.
 
-    One ``gdal.ContourGenerateEx`` run at the smallest interval; the renderer then sorts the
-    lines into index, main and auxiliary contours. Always writes a ``.gpkg`` file
-    (never a memory layer) so that several layer instances can share the source.
+    One ``gdal.ContourGenerateEx`` run at the smallest interval, then one layer per
+    class over the same file, each showing its own lines.
 
     Args:
         dem_layer (QgsRasterLayer): Input DEM layer.
@@ -266,7 +272,7 @@ def generate_contours(
         aux_interval (float, optional): Auxiliary contour interval, or None for none.
 
     Returns:
-        QgsVectorLayer: Styled contour vector layer.
+        list[QgsVectorLayer]: Styled layers, index contours first (the top of the tree).
     """
     base = float(aux_interval) if aux_interval else float(interval)
     if aux_interval and not (0 < aux_interval < interval):
@@ -283,25 +289,22 @@ def generate_contours(
     # Half a pixel, and never more than 1 m.
     tolerance = min(0.5 * dem_layer.rasterUnitsPerPixelX(), 1.0)
     out = _run_contour(dem_layer.source(), base, field_name, out_target, tolerance)
-    layer = QgsVectorLayer(out, f"Contours_{base:g}m", "ogr")
-    if not layer.isValid():
-        raise RuntimeError(f"Failed to load generated contour layer from {out}")
-    layer.setName(f"Contours_{base:g}m")
-    style_contour_layer(
-        layer,
-        index_interval=index_interval,
-        field_name=field_name,
-        label_mode=label_mode,
-        main_interval=interval,
-        aux_interval=aux_interval,
-    )
-    return layer
+    layers = []
+    for role, step, expression in contour_classes(interval, index_interval, aux_interval, field_name):
+        name = f"Contours_{step:g}m"
+        layer = QgsVectorLayer(out, name, "ogr")
+        if not layer.isValid() or not layer.setSubsetString(expression):
+            raise RuntimeError(f"Failed to load generated contour layer from {out}")
+        style_contour_layer(layer, role, field_name=field_name, label_mode=label_mode)
+        layers.append(layer)
+    return layers
 
 
-def create_basemap_groups(contour_layer, road_layer=None, project=None):
+def create_basemap_groups(contour_layers, road_layer=None, project=None):
     """Register the layers in one 'Basemap' group at the top of the layer tree.
 
-    Top to bottom: roads, contours. A previous basemap (including the older
+    Top to bottom: roads, index, main and auxiliary contours; the auxiliary ones
+    start switched off (print layouts add them). A previous basemap (including the older
     two-group layout) is replaced, and its layers are removed from the project so
     that none stay behind unseen. The group goes below trials and imported
     data, above any background map such as GSI tiles.
@@ -325,12 +328,12 @@ def create_basemap_groups(contour_layer, road_layer=None, project=None):
     group = trial_groups.add_basemap_group(root)
     if road_layer is not None:
         set_credit(road_layer)
-    for layer in (road_layer, contour_layer):
+    for layer in (road_layer, *contour_layers):
         if layer is not None and layer.isValid():
             proj.addMapLayer(layer, False)
             node = group.addLayer(layer)
-            if layer.name() in layer_shown:
-                node.setItemVisibilityChecked(layer_shown[layer.name()])
+            shown = layer_shown.get(layer.name(), contour_role(layer) != ROLE_AUX)
+            node.setItemVisibilityChecked(shown)
     if group_shown is not None:
         group.setItemVisibilityChecked(group_shown)
     return group
@@ -430,13 +433,12 @@ def generate_basemap(proj_dem, options, folder, iface=None, road_picker=None):
             prefer_gsi=options.prefer_gsi,
         )
     clock.lap("道路")
-    scratch = _scratch_folders([contours, roads])
-    saved = {
-        layer.name(): layer for layer in persist_layers([contours, roads], folder, "basemap")
-    }
-    contours, roads = (
-        None if layer is None else saved.get(layer.name()) for layer in (contours, roads)
-    )
+    made = [*contours, roads]
+    scratch = _scratch_folders(made)
+    saved = {layer.name(): layer for layer in persist_layers(made, folder, "basemap")}
+    contours = [saved[layer.name()] for layer in contours]
+    roads = None if roads is None else saved.get(roads.name())
+    made = None  # let go of the scratch files before their folders are removed
     _remove_folders(scratch)
     create_basemap_groups(contours, road_layer=roads)
     clock.lap("保存と表示")
