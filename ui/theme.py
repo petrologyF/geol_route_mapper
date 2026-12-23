@@ -131,9 +131,9 @@ def apply_theme(root):
     root.setStyleSheet(DOCK_STYLE)
 
 
-def set_error(widget, wrong):
+def set_error(widget, has_error):
     """Outline an input that has to be fixed, or remove the outline."""
-    widget.setStyleSheet(ERROR_FIELD_STYLE if wrong else "")
+    widget.setStyleSheet(ERROR_FIELD_STYLE if has_error else "")
 
 
 def compact(root):

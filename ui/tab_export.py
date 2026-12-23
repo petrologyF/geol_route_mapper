@@ -201,7 +201,7 @@ class ExportTabMixin:
         self.ex_layer_list.setMinimumHeight(140)
         self.ex_layer_list.setMaximumHeight(220)
         layout.addWidget(self.ex_layer_list)
-        row = QGridLayout()  # two by two, so that the dock can stay narrow
+        grid = QGridLayout()  # two by two, so that the dock can stay narrow
         for index, (text, action) in enumerate((
             ("ベースマップ", lambda: self._check_export_groups(("Basemap",))),
             ("表示中の試行", self._check_visible_trials),
@@ -210,8 +210,8 @@ class ExportTabMixin:
         )):
             button = QPushButton(text, box)
             button.clicked.connect(lambda _=False, a=action: a())
-            row.addWidget(button, index // 2, index % 2)
-        layout.addLayout(row)
+            grid.addWidget(button, index // 2, index % 2)
+        layout.addLayout(grid)
         self.ex_summary = QLabel(box)
         layout.addWidget(self.ex_summary)
         self.ex_road_note = QLabel(

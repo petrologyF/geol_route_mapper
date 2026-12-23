@@ -63,7 +63,7 @@ class ModelLayoutMixin:
     # 1. Data in
     # ------------------------------------------------------------------
     def _build_data_step(self, parent):
-        """Two entrances side by side: click on the map, or read from data (opens a panel)."""
+        """Two entrances, one above the other: click on the map, or read from data (opens a panel)."""
         box = QGroupBox("1. 露頭データ", parent)
         column = QVBoxLayout(box)
         column.addWidget(self._build_pick_button(box))
@@ -116,7 +116,7 @@ class ModelLayoutMixin:
         return table
 
     def _build_table_buttons(self, parent):
-        row = QGridLayout()  # two by two, so that the dock can stay narrow
+        grid = QGridLayout()  # two by two, so that the dock can stay narrow
         buttons = (
             ("行を追加", None, self._add_table_row),
             ("選択行削除", None, self._remove_selected_table_row),
@@ -128,8 +128,8 @@ class ModelLayoutMixin:
             if tip:
                 button.setToolTip(tip)
             button.clicked.connect(callback)
-            row.addWidget(button, index // 2, index % 2)
-        return row
+            grid.addWidget(button, index // 2, index % 2)
+        return grid
 
     # ------------------------------------------------------------------
     # 3. Model
@@ -205,7 +205,7 @@ class ModelLayoutMixin:
         return spin
 
     def _build_interval_row(self, parent):
-        row = QVBoxLayout()
+        column = QVBoxLayout()
         spin = self.st_contour_interval = QDoubleSpinBox(parent)
         spin.setRange(1.0, 500.0)
         spin.setValue(10.0)
@@ -213,9 +213,9 @@ class ModelLayoutMixin:
         button = self.st_sync_interval_btn = QPushButton("ベースマップと同じ", parent)
         button.setToolTip("Tab 1 の主曲線間隔と同じ値に揃えます（地形等高線と地層境界の交点で一致します）。")
         button.clicked.connect(lambda: spin.setValue(self.bm_contour_interval.value()))
-        row.addWidget(spin)
-        row.addWidget(button)
-        return row
+        column.addWidget(spin)
+        column.addWidget(button)
+        return column
 
     def _update_detail_title(self, *_):
         """Show the declination and the interval in the title, so a closed box still tells them."""
