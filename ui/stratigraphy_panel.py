@@ -251,6 +251,9 @@ class StratigraphyPanelMixin:
             table.setItem(row, 3, QTableWidgetItem(str(contact["positions"])))
             table.setItem(row, 4, QTableWidgetItem(str(contact["attitudes"])))
             table.setItem(row, 5, QTableWidgetItem("あり" if contact["has_trial"] else "なし"))
+        # the cutting order only matters once something cuts; without it the relation fits
+        table.setColumnHidden(2, not any(c["relation"] in strat.CUTTING for c in contacts))
+        table.horizontalHeader().setSectionResizeMode(1, QHeaderView.ResizeToContents)
 
     def _show_priority_warning(self):
         """Name the cutting contacts that share a cutting order; hidden once none does."""
