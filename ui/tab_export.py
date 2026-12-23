@@ -4,6 +4,7 @@
 from qgis.PyQt.QtCore import Qt, QTimer
 from qgis.PyQt.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QMessageBox,
     QFileDialog,
@@ -27,7 +28,8 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsProject,
 )
-from ..core import layer_select, north_mark, print_layout, trial_groups
+from ..core import basemap_generator, layer_select, north_mark, outcrop_points, print_layout, stratigraphy
+from ..core import trial_groups
 from ..core.exporter import (
     export_layers_to_vector,
     export_to_mbtiles,
@@ -43,6 +45,11 @@ from ..core.utils import (
 )
 from .common import _style_primary
 from .theme import mark_hint
+
+# Shown only when the core underneath has the feature.
+FINE_CONTOURS = hasattr(basemap_generator, "fine_contour_overrides")
+SYMBOL_MODES = getattr(outcrop_points, "SYMBOL_COLOUR_MODES", ())
+SYMBOL_MODE_LABELS = {"black_dot": "黒＋中心に地層の色", "unit": "地層の色", "black": "黒のみ"}
 
 KIND_TAG = {"vector": "[ベクタ]", "raster": "[ラスタ]"}
 FORMATS = (
@@ -304,7 +311,39 @@ class ExportTabMixin:
         self.pr_decl_label = QLabel(page)
         self.pr_decl_label.setToolTip("北マークの磁北は、Tab 2 の「磁気偏角」から取ります。")
         form.addRow(self.pr_decl_label)
+        self._add_print_options(page, form)
         return page
+
+    def _add_print_options(self, page, form):
+        if FINE_CONTOURS:
+            self.pr_fine_contours = QCheckBox("1 m 等高線を含める（調査用）", page)
+            self.pr_fine_contours.setChecked(True)
+            self.pr_fine_contours.setToolTip("ベースマップの補助曲線を印刷にだけ入れます。画面の表示は変わりません。")
+            form.addRow(self.pr_fine_contours)
+        if SYMBOL_MODES:
+            self.pr_symbol_mode = QComboBox(page)
+            for mode in SYMBOL_MODES:
+                self.pr_symbol_mode.addItem(SYMBOL_MODE_LABELS.get(mode, mode), mode)
+            self.pr_symbol_mode.setToolTip("走向傾斜の記号の色です。地図の画面と印刷の両方に効きます。")
+            self.pr_symbol_mode.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+            self.pr_symbol_mode.setMinimumContentsLength(6)
+            self.pr_symbol_mode.activated.connect(self._on_symbol_mode)
+            form.addRow("記号の色:", self.pr_symbol_mode)
+
+    def _on_symbol_mode(self, *_):
+        colours = stratigraphy.unit_colour_map(self.stratigraphy())
+        outcrop_points.restyle_marks(self.pr_symbol_mode.currentData(), colours)
+        self._refresh_markers()
+
+    def _sync_symbol_mode(self):
+        """Show the project's mode, which a script or another project may have set."""
+        combo = getattr(self, "pr_symbol_mode", None)
+        if combo is not None:
+            combo.setCurrentIndex(combo.findData(outcrop_points.symbol_mode()))
+
+    def _print_extras(self):
+        """Print options that only some versions of the core accept."""
+        return {"fine_contours": self.pr_fine_contours.isChecked()} if FINE_CONTOURS else {}
 
     def _connect_export_signals(self):
         self.ex_layer_list.itemChanged.connect(self._update_export_state)
@@ -392,6 +431,7 @@ class ExportTabMixin:
             "予定: 範囲または縮尺を確認してください" if plan is None else print_layout.plan_text(*plan)
         )
         self._update_decl_label()
+        self._sync_symbol_mode()
         self.ex_run_btn.setEnabled(self._current_format() != "print" or plan is not None)
 
     def _confirm_many_pages(self, plan):
@@ -437,6 +477,7 @@ class ExportTabMixin:
                 self.pr_paper.currentText(),
                 self.pr_orientation.currentData(),
                 scale,
+                **self._print_extras(),
                 layers=layers,
                 declination_west_deg=self.st_declination.value(),
             )
@@ -489,7 +530,7 @@ class ExportTabMixin:
     def _on_export_vector(self):
         out_dir = self.ex_geojson_dir.text().strip()
         if not out_dir:
-            notify_user(self.iface, "GeolRouteMapper", "出力先フォルダを指定してください。")
+            notify_user(self.iface, "GeolRouteMapper", "出力先フォルダを指定してください。", level=Qgis.Warning)
             return
         vectors, skipped = layer_select.split_by_kind(self._export_layers(), "vector")
         if not vectors:
@@ -543,7 +584,7 @@ class ExportTabMixin:
     def _on_export_mbtiles(self):
         out_path = self.ex_mbtiles_path.text().strip()
         if not out_path:
-            notify_user(self.iface, "GeolRouteMapper", "MBTiles出力先を指定してください。")
+            notify_user(self.iface, "GeolRouteMapper", "MBTiles出力先を指定してください。", level=Qgis.Warning)
             return
         layers = self._export_layers()
         if not self._need_layers(layers, "MBTiles に描く"):

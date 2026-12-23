@@ -32,6 +32,7 @@ from ..core.basemap_generator import (
     BasemapOptions,
     build_basemap,
 )
+from ..core import basemap_generator
 from ..core.roads import LOCAL_ROAD_FILE_FILTER
 from ..core.dem import (
     add_below,
@@ -130,6 +131,11 @@ class BasemapTabMixin:
         self.bm_aux_enabled = QCheckBox("補助曲線（細曲線）を生成する", param_box)
         self.bm_aux_enabled.setChecked(True)
         self.bm_aux_enabled.setToolTip("主曲線の間に、薄く細い線を引きます。手書きの余白を残したいときは外します。")
+        if hasattr(basemap_generator, "fine_contour_overrides"):
+            self.bm_aux_enabled.setToolTip(
+                "画面では表示せず、印刷レイアウトにだけ入れます。\n"
+                "画面で見るときは、レイヤパネルの「Auxiliary contour」にチェックを入れます。"
+            )
         param_form.addRow(self.bm_aux_enabled)
         self.bm_aux_interval = QDoubleSpinBox(param_box)
         self.bm_aux_interval.setRange(0.5, 100.0)
@@ -236,6 +242,9 @@ class BasemapTabMixin:
         if not self._dem_usable(dem):
             return
         QApplication.setOverrideCursor(Qt.WaitCursor)
+        label = self.bm_run_btn.text()
+        self.bm_run_btn.setText("生成中…（広い範囲は数分）")
+        self.bm_run_btn.repaint()
         try:
             options = BasemapOptions(
                 index_interval=self.bm_index_interval.value(),
@@ -282,3 +291,4 @@ class BasemapTabMixin:
             )
         finally:
             QApplication.restoreOverrideCursor()
+            self.bm_run_btn.setText(label)
