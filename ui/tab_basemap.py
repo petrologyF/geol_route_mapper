@@ -32,6 +32,7 @@ from ..core.basemap_generator import (
     BasemapOptions,
     build_basemap,
 )
+from ..core.streams import STREAM_MIN_SLOPE, STREAM_THRESHOLD_HA
 from ..core.roads import LOCAL_ROAD_FILE_FILTER
 from ..core.dem import (
     add_below,
@@ -139,6 +140,37 @@ class BasemapTabMixin:
         self.bm_label_mode.setToolTip("等高線に標高の数字を一定間隔で表示します。")
         param_form.addRow("標高ラベル:", self.bm_label_mode)
 
+        self.bm_extract_streams = QCheckBox("沢を抽出する", param_box)
+        self.bm_extract_streams.setChecked(False)
+        self.bm_extract_streams.setToolTip(
+            "DEM の流れの集まり方から沢筋を引きます（GRASS は不要）。1 m DEM の広い範囲では数十秒かかることがあります。"
+        )
+        param_form.addRow(self.bm_extract_streams)
+        self.bm_stream_threshold = QDoubleSpinBox(param_box)
+        self.bm_stream_threshold.setRange(0.1, 10000.0)
+        self.bm_stream_threshold.setDecimals(1)
+        self.bm_stream_threshold.setSingleStep(1.0)
+        self.bm_stream_threshold.setValue(STREAM_THRESHOLD_HA)
+        self.bm_stream_threshold.setSuffix(" ha")
+        self.bm_stream_threshold.setToolTip(
+            "この集水面積（1 ha = 10,000 m²）以上の谷を沢として抽出します。小さくすると細かい沢まで出ます。"
+        )
+        param_form.addRow("集水面積閾値 (沢):", self.bm_stream_threshold)
+        self.bm_stream_min_slope = QDoubleSpinBox(param_box)
+        self.bm_stream_min_slope.setRange(0.0, 30.0)
+        self.bm_stream_min_slope.setDecimals(1)
+        self.bm_stream_min_slope.setSingleStep(0.5)
+        self.bm_stream_min_slope.setValue(STREAM_MIN_SLOPE)
+        self.bm_stream_min_slope.setSuffix(" °")
+        self.bm_stream_min_slope.setToolTip(
+            "この傾斜より緩い場所（平野部）の沢筋を除外します。0 で無効。\n"
+            "平野に沢が出る場合は上げ、山の沢が途切れる場合は下げます。"
+        )
+        param_form.addRow("平地除外の傾斜閾値 (沢):", self.bm_stream_min_slope)
+        for widget in (self.bm_stream_threshold, self.bm_stream_min_slope):
+            widget.setEnabled(False)
+            self.bm_extract_streams.toggled.connect(widget.setEnabled)
+
         vbox.addWidget(param_box)
 
         vbox.addStretch(1)
@@ -232,6 +264,9 @@ class BasemapTabMixin:
             label_mode=self.bm_label_mode.currentData(),
             fetch_roads=self.bm_fetch_roads.isChecked(),
             prefer_gsi=self.bm_road_source.currentData() == "gsi",
+            streams=self.bm_extract_streams.isChecked(),
+            stream_threshold=self.bm_stream_threshold.value(),
+            stream_min_slope=self.bm_stream_min_slope.value(),
         )
 
     def _add_basemap_dems(self, run):
@@ -269,6 +304,7 @@ class BasemapTabMixin:
                 "GeolRouteMapper",
                 "ベースマップを生成しました。"
                 + ("（道路なし）" if result.roads_missing else "")
+                + ("（沢なし: 集水面積閾値か傾斜閾値を下げてください）" if result.streams_missing else "")
                 + f"（{result.timing}）"
                 + self._unsaved_note(),
                 level=Qgis.Success,

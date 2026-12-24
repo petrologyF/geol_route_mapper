@@ -167,7 +167,7 @@ OPERATIONS = {
         "returns": "filled_dem（レイヤ情報）、changed。NoData 値のない DEM は changed=False",
     },
     "generate_basemap": {
-        "summary": "等高線（計曲線・主曲線・補助曲線）と道路の Basemap グループを（試行・取込グループの下、ユーザーのレイヤの上に）作る。",
+        "summary": "等高線（計曲線・主曲線・補助曲線）、沢（任意）と道路の Basemap グループを（試行・取込グループの下、ユーザーのレイヤの上に）作る。",
         "args": {
             "dem": _DEM,
             "extent": _EXTENT,
@@ -180,11 +180,14 @@ OPERATIONS = {
             "road_source": _arg("str | None", None, "道路の取得元（失敗時はもう一方）", allowed=["gsi", "osm"]),
             "fallback_road_path": _arg("str | None", None, "取得に失敗したときに使う道路ファイル"),
             "on_road_error": _arg("str", "skip", "道路が得られないとき: 道路なしで続ける / 失敗にする", allowed=list(ROAD_ERROR_MODES)),
+            "streams": _arg("bool | None", None, "沢を抽出する（パネルの初期値はオフ）"),
+            "stream_threshold": _arg("float | None", None, "沢とする集水面積の下限", unit="ha", allowed="0.1..10000"),
+            "stream_min_slope": _arg("float | None", None, "これより緩い所の沢を除く。0 で除かない", unit="deg", allowed="0..30"),
             "fill_nodata": _arg("bool", False, "生成の前に NoData を埋める"),
             "fill_distance": _arg("int | None", None, "NoData の最大検索距離", unit="px"),
             "extra_dems": _arg("[layer | id | name] | None", None, "入力 DEM につなげる DEM。None はパネルの「つなげる DEM」"),
         },
-        "returns": "layers（id・name・crs・feature_count）、roads_missing、timing。extent=None は DEM 全体",
+        "returns": "layers（id・name・crs・feature_count）、roads_missing、streams_missing、timing。extent=None は DEM 全体",
         "errors": ["invalid_argument: 間隔・モード", "road_unavailable: on_road_error='error' で道路なし"],
     },
     "list_outcrops": {"summary": "露頭テーブルの行を返す（x, y はモデル座標系）。", "args": {}, "returns": "outcrops（row・enabled・x・y・z・strike_deg・dip_deg・kind・label）、crs"},
@@ -678,6 +681,9 @@ class GeolRouteMapperAPI:
         fill_nodata=False,
         fill_distance=None,
         extra_dems=None,
+        streams=None,
+        stream_threshold=None,
+        stream_min_slope=None,
     ):
         dock = self._dock()
         if on_road_error not in ROAD_ERROR_MODES:
@@ -693,7 +699,11 @@ class GeolRouteMapperAPI:
             (dock.bm_index_interval, index_interval, "index_interval"),
             (dock.bm_contour_interval, contour_interval, "contour_interval"),
             (dock.bm_aux_interval, aux_interval or None, "aux_interval"),  # 0 switches the lines off
+            (dock.bm_stream_threshold, stream_threshold, "stream_threshold"),
+            (dock.bm_stream_min_slope, stream_min_slope, "stream_min_slope"),
         )
+        if streams is not None:
+            dock.bm_extract_streams.setChecked(bool(streams))
         if aux_interval is not None:
             dock.bm_aux_enabled.setChecked(bool(aux_interval))
         if label_mode is not None:
@@ -733,10 +743,13 @@ class GeolRouteMapperAPI:
         warnings = []
         if run.result.roads_missing:
             warnings.append("道路を取得できなかったため、道路なしで生成しました。")
+        if run.result.streams_missing:
+            warnings.append("沢が見つかりませんでした。stream_threshold か stream_min_slope を下げてください。")
         return {
             "dem": _layer_info(run.dem),
             "layers": layers,
             "roads_missing": run.result.roads_missing,
+            "streams_missing": run.result.streams_missing,
             "timing": run.result.timing,
             "warnings": warnings,
         }

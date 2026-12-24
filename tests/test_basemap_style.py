@@ -279,8 +279,7 @@ class BasemapPanelTest(unittest.TestCase):
             [dock.bm_label_mode.itemText(i) for i in range(dock.bm_label_mode.count())],
             ["計曲線のみ", "主曲線以上", "なし"],
         )
-        for removed in ("bm_extract_streams", "bm_stream_threshold", "bm_stream_min_slope"):
-            self.assertFalse(hasattr(dock, removed), removed)
+        self.assertFalse(dock.bm_extract_streams.isChecked())  # streams: see test_streams
         dock.bm_aux_enabled.setChecked(False)
         self.assertFalse(dock.bm_aux_interval.isEnabled())
 

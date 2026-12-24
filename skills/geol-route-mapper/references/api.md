@@ -8,7 +8,7 @@
 |---|---|---|---|
 | 1 | `check_dem(dem)` | layer name or id | CRS, size, NoData |
 | 2 | `set_dem(dem)` | | `get_state()` shows the DEM |
-| 3 | `generate_basemap(dem, ...)` | `contour_interval`, `index_interval`, `aux_interval`, `extra_dems`, `fetch_roads`, `road_source` | a `Basemap` group with one layer per contour class (`Contours_50m`, `_10m`, `_1m`; the finest is hidden) |
+| 3 | `generate_basemap(dem, ...)` | `contour_interval`, `index_interval`, `aux_interval`, `extra_dems`, `fetch_roads`, `road_source`, `streams`, `stream_threshold` (ha), `stream_min_slope` (deg) | a `Basemap` group with one layer per contour class (`Contours_50m`, `_10m`, `_1m`; the finest is hidden), and `Streams` when `streams=True` |
 | 4 | `add_outcrop(x, y, ...)`, `update_outcrop(row, ...)`, `delete_outcrop(row)`, `list_outcrops()` | `crs`, `z` (from the DEM when omitted), `strike_deg`, `dip_deg`, `kind`, `label` | the `Outcrops` layer follows at once |
 | 4 | `import_outcrops(path=..., crs=..., dem=...)` | or `layer=`; `strike_field`, `dip_field`, `kind_field`, `label_field` | `imported`, `skipped` |
 | 5 | `set_stratigraphy(units, contacts)` | units are numbered from the youngest (`order` 0) | `get_stratigraphy()` |

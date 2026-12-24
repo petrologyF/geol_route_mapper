@@ -45,6 +45,9 @@ SAVED_WIDGETS = (
     "bm_aux_interval",
     "bm_label_mode",
     "bm_fetch_roads",
+    "bm_extract_streams",
+    "bm_stream_threshold",
+    "bm_stream_min_slope",
 )
 # Saved elsewhere in the state; listed so that a new project starts clean.
 RESET_WIDGETS = (

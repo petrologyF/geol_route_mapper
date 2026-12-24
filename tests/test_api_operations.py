@@ -172,6 +172,23 @@ class BasemapApiTest(ApiTestCase):
                 self.api.generate_basemap(dem="TestDEM", fetch_roads=False, aux_interval=20), "invalid_argument"
             )
 
+    def test_streams_argument_sets_the_panel_and_tells_when_none_is_found(self):
+        with no_dialogs():
+            result = self.assert_ok(
+                self.api.generate_basemap(
+                    dem="TestDEM", fetch_roads=False, aux_interval=0,
+                    streams=True, stream_threshold=10000, stream_min_slope=0,
+                )
+            )
+        self.assertTrue(result["streams_missing"])
+        self.assertTrue(any("沢" in warning for warning in result["warnings"]))
+        dock = self.plugin.dock_widget
+        self.assertTrue(dock.bm_extract_streams.isChecked())
+        self.assertEqual((dock.bm_stream_threshold.value(), dock.bm_stream_min_slope.value()), (10000.0, 0.0))
+        self.assert_failed(
+            self.api.generate_basemap(dem="TestDEM", streams=True, stream_threshold=0), "invalid_argument"
+        )
+
     def _roads_down(self):
         return contextlib.ExitStack()
 

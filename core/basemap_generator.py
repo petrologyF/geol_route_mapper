@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Basemap generation from a DEM: contours, and the roads from ``roads.py``.
+"""Basemap generation from a DEM: contours, streams (``streams.py``), and the roads from ``roads.py``.
 
 The style is pale grey, for a black-and-white print that is written on by hand.
 """
@@ -33,6 +33,7 @@ from .fonts import map_font
 from .dem import check_dem, fill_nodata, mosaic_dems, with_exact_range
 from .persistence import outputs_dir, persist_layers
 from .roads import fetch_osm_roads, set_credit
+from .streams import STREAM_MIN_SLOPE, STREAM_THRESHOLD_HA, extract_streams
 from .structure_modeler import clip_dem_to_extent
 from .trials import default_trials_dir
 from . import layer_select, trial_groups
@@ -52,6 +53,8 @@ INDEX_COLOUR, INDEX_WIDTH = "#666666", 0.30
 MAIN_COLOUR, MAIN_WIDTH = "#999999", 0.18
 AUX_COLOUR, AUX_WIDTH = "#ADADAD", 0.08  # dark enough to survive a black-and-white print
 LABEL_COLOUR = "#555555"
+STREAM_COLOUR, STREAM_WIDTH = "#3FA9E0", 0.25  # light blue: told apart from contours and roads
+STREAM_LAYER_NAME = "Streams"
 
 # Each class of contour is a layer of its own, so it can be switched and restyled by hand.
 ROLE_PROPERTY = "grm/contour_role"
@@ -300,10 +303,40 @@ def generate_contours(
     return layers
 
 
-def create_basemap_groups(contour_layers, road_layer=None, project=None):
+def generate_streams(dem_layer, threshold_ha=STREAM_THRESHOLD_HA, min_slope=STREAM_MIN_SLOPE, output_path=None):
+    """Stream lines of a metre-based DEM as a styled ``Streams`` layer (None when there are none).
+
+    Args:
+        dem_layer (QgsRasterLayer): Projected DEM layer.
+        threshold_ha (float): Smallest catchment area of a stream (ha).
+        min_slope (float): Cells flatter than this (degrees) get no stream; 0 keeps all.
+        output_path (str, optional): Output ``.gpkg``; temporary if omitted.
+    """
+    if output_path:
+        out = output_path
+        os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+    else:
+        out = os.path.join(tempfile.mkdtemp(prefix="geol_streams_"), "streams.gpkg")
+    count = extract_streams(dem_layer.source(), out, threshold_ha=threshold_ha, min_slope=min_slope)
+    log_info(f"Streams: {count} lines (>= {threshold_ha:g} ha, >= {min_slope:g} deg)")
+    if count == 0:
+        if not output_path:
+            _remove_folders({os.path.dirname(out)})
+        return None
+    layer = QgsVectorLayer(f"{out}|layername=streams", STREAM_LAYER_NAME, "ogr")
+    if not layer.isValid():
+        raise RuntimeError(f"沢のレイヤを読み込めません: {out}")
+    symbol = QgsLineSymbol.createSimple(
+        {"color": STREAM_COLOUR, "width": f"{STREAM_WIDTH:.2f}", "line_style": "solid"}
+    )
+    layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+    return layer
+
+
+def create_basemap_groups(contour_layers, road_layer=None, project=None, stream_layer=None):
     """Register the layers in one 'Basemap' group at the top of the layer tree.
 
-    Top to bottom: roads, index, main and auxiliary contours; the auxiliary ones
+    Top to bottom: roads, streams, index, main and auxiliary contours; the auxiliary ones
     start switched off (print layouts add them). A previous basemap (including the older
     two-group layout) is replaced, and its layers are removed from the project so
     that none stay behind unseen. The group goes below trials and imported
@@ -328,7 +361,7 @@ def create_basemap_groups(contour_layers, road_layer=None, project=None):
     group = trial_groups.add_basemap_group(root)
     if road_layer is not None:
         set_credit(road_layer)
-    for layer in (road_layer, *contour_layers):
+    for layer in (road_layer, stream_layer, *contour_layers):
         if layer is not None and layer.isValid():
             proj.addMapLayer(layer, False)
             node = group.addLayer(layer)
@@ -371,15 +404,19 @@ class BasemapOptions:
     label_mode: str = LABEL_INDEX
     fetch_roads: bool = True
     prefer_gsi: bool = True
+    streams: bool = False  # off: the basemap is the same as without the option
+    stream_threshold: float = STREAM_THRESHOLD_HA  # catchment area (ha)
+    stream_min_slope: float = STREAM_MIN_SLOPE  # degrees
 
 
 @dataclass
 class BasemapResult:
     roads_missing: bool = False
     timing: str = ""
+    streams_missing: bool = False  # streams were asked for but none was found
 
 
-SCRATCH_PREFIXES = ("geol_contours_", "geol_roads_")
+SCRATCH_PREFIXES = ("geol_contours_", "geol_streams_", "geol_roads_")
 
 
 def _scratch_folders(layers):
@@ -422,6 +459,12 @@ def generate_basemap(proj_dem, options, folder, iface=None, road_picker=None):
         aux_interval=options.aux_interval if options.aux_enabled else None,
     )
     clock.lap("等高線")
+    streams = None
+    if options.streams:
+        streams = generate_streams(
+            proj_dem, threshold_ha=options.stream_threshold, min_slope=options.stream_min_slope
+        )
+        clock.lap("沢")
     roads = None
     if options.fetch_roads:
         roads = fetch_osm_roads(
@@ -433,19 +476,21 @@ def generate_basemap(proj_dem, options, folder, iface=None, road_picker=None):
             prefer_gsi=options.prefer_gsi,
         )
     clock.lap("道路")
-    made = [*contours, roads]
+    made = [*contours, streams, roads]
     scratch = _scratch_folders(made)
     saved = {layer.name(): layer for layer in persist_layers(made, folder, "basemap")}
     contours = [saved[layer.name()] for layer in contours]
     roads = None if roads is None else saved.get(roads.name())
+    streams = None if streams is None else saved.get(streams.name())
     made = None  # let go of the scratch files before their folders are removed
     _remove_folders(scratch)
-    create_basemap_groups(contours, road_layer=roads)
+    create_basemap_groups(contours, road_layer=roads, stream_layer=streams)
     clock.lap("保存と表示")
     log_info(f"Basemap timing: {clock.text()}")
     return BasemapResult(
         roads_missing=options.fetch_roads and roads is None,
         timing=clock.text(),
+        streams_missing=options.streams and streams is None,
     )
 
 
