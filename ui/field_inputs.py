@@ -27,6 +27,7 @@ from ..core.attitude import (
     rhr_from_parts,
 )
 from ..core.coordinates import parse_latlon
+from .area_library import NO_AREA
 
 SCOPE, KEY = "geol_route_mapper", "inputs"
 from .outcrop_table import COL_DIP, COL_ENABLED, COL_KIND, COL_LABEL, COL_STRIKE, COL_X, COL_Y, COL_Z, PASTE_COLUMNS
@@ -173,12 +174,17 @@ class FieldInputMixin:
                 s.extent[0].yMaximum(),
                 s.extent[1],
             ]
+            + ([s.polygon[0]] if s.polygon is not None else [])
             for s in self._selectors()
         ]
 
     def _restore_ranges(self, ranges):
         for selector, item in zip(self._selectors(), ranges):
-            selector.set_extent(None if item is None else (QgsRectangle(*item[:4]), item[4]))
+            if item is None:
+                selector.set_extent(None)
+                continue
+            polygon = (item[5], item[4]) if len(item) > 5 else None
+            selector.set_extent((QgsRectangle(*item[:4]), item[4]), polygon)
 
     def _input_state(self):
         return {
@@ -190,6 +196,7 @@ class FieldInputMixin:
             "road_source": self.bm_road_source.currentData(),
             "widgets": self._widget_values(SAVED_WIDGETS),
             "ranges": self._range_state(),
+            "area": self.area_combo.currentText(),
             "export": [
                 self.ex_geojson_dir.text(),
                 self.ex_mbtiles_path.text(),
@@ -232,6 +239,7 @@ class FieldInputMixin:
             self._set_widget_values(self._defaults)
             for selector in self._selectors():
                 selector.set_extent(None)
+            self._reload_areas(select=NO_AREA)  # project areas belong to their project
             self._trial_rasters.clear()
             self._active_trial = None
             self.ex_geojson_dir.clear()
@@ -269,6 +277,7 @@ class FieldInputMixin:
             self._set_widget_values(state.get("widgets", {}))
             if "ranges" in state:
                 self._restore_ranges(state["ranges"])
+            self._select_area(state.get("area", ""), apply=False)
             if "export" in state:
                 folder, mbtiles, driver, z_min, z_max = state["export"]
                 self.ex_geojson_dir.setText(folder)

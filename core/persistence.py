@@ -77,7 +77,7 @@ def resolve_path(stored, folder):
 
 
 def persist_layers(layers, folder, stem):
-    """Copy valid vector layers into one GeoPackage and return file-backed layers.
+    """Copy valid vector layers into one new GeoPackage and return file-backed layers.
 
     Names and styles are preserved.
 
@@ -85,8 +85,21 @@ def persist_layers(layers, folder, stem):
         RuntimeError: If a layer cannot be written or reopened.
     """
     os.makedirs(folder, exist_ok=True)
-    safe = safe_stem(stem)
-    path = unused_path(folder, safe)
+    return write_layers(layers, unused_path(folder, safe_stem(stem)))
+
+
+def write_layers(layers, path):
+    """Write valid vector layers into the GeoPackage ``path``, each under its own name.
+
+    Other layers already in the file are kept; one of the same name is replaced.
+    Returns file-backed copies with the names and styles of the sources.
+
+    Raises:
+        RuntimeError: If a layer cannot be written or reopened.
+    """
+    folder = os.path.dirname(path)
+    if folder:
+        os.makedirs(folder, exist_ok=True)
     saved = []
     for source in layers:
         if source is None or not source.isValid():
