@@ -179,6 +179,8 @@ class ExportTabMixin:
         tab = QWidget()
         vbox = QVBoxLayout(tab)
         vbox.setSpacing(8)
+        self.ex_dem_note = self._make_dem_note(tab)
+        vbox.addWidget(self.ex_dem_note)
         vbox.addWidget(self._build_layer_box(tab))
         vbox.addWidget(self._build_format_box(tab))
         self.ex_credit_reminder = QLabel(

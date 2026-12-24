@@ -4,7 +4,7 @@
 
 [日本語版 README (README.ja.md)](README.ja.md)
 
-The plugin has three tabs: `1. ベースマップ`, `2. 地層モデル`, `3. 出力`.
+The plugin has three tabs: `1. ベースマップ`, `2. 地層モデル`, `3. 出力`. The input DEM is chosen in `1. ベースマップ`; the other tabs use the same DEM and show its name ("使っている DEM:").
 
 ## Network access and privacy
 
@@ -48,7 +48,7 @@ The same steps are shown in the panel through the **"?"** button at the top righ
 
 1. **Get a DEM**: GSI "Fundamental Geospatial Data – DEM" (Japan, 5 m / 10 m; convert JPGIS (GML) to GeoTIFF), or JAXA ALOS AW3D30 / Copernicus DEM (GeoTIFF). To join several tiles, use *Raster → Miscellaneous → Build Virtual Raster* and select the resulting `.vrt`.
 2. **Add it to QGIS** (**Layer → Add Layer → Add Raster Layer**) and check the CRS and value range.
-3. **Tab 1**: pick the DEM, set the options, and press "ベースマップを生成".
+3. **Tab 1**: pick the DEM ("入力DEM:", directly above "つなげる DEM"; the other tabs show its name and use the same DEM), set the options, and press "ベースマップを生成".
 4. **Tab 2**: click **"地図で露頭を追加"** to enter outcrops (kind, unit, strike/dip) directly on the map, The outcrops in the table appear on the map as T marks before any run (the centre dot tells the unit, a boundary is black, and inclined beds carry their dip in degrees; the strike appears on hover), or press **"データから読込 ▸"** (next to it; the panel is closed until then) to import a point layer, CSV/GPKG/GeoJSON/SHP file, or GeoTrail ZIP; the input sub-tab has three steps (**1. 露頭データ**, **2. 層・境界と露頭表**, **3. モデル**; none is disabled by another); declination, coordinate display and the layer contour interval are in the closed **"詳細設定"** box, whose title shows the current values (e.g. `詳細設定（偏角 W7.5°・間隔 10 m）`); press **"地層等高線・境界線を作図"**.
 5. **Tab 3**: (1) tick the layers to output (vector and raster, in a tree by group; ticking a group row ticks all its layers; quick buttons for Basemap, visible trials, all visible, none); (2) choose a format, which shows only its own settings: vector (GeoJSON or FlatGeobuf; rasters are skipped), MBTiles, or print layout; (3) press the one main button. MBTiles and print share one range selector. To print: choose paper (A4 / B4 / A3), orientation and scale (1:2,500 / 5,000 / 10,000). The panel shows the page count, and "印刷レイアウトを作成" makes one QGIS layout with a page per tile (5 % overlap, longitude/latitude ticks outside the frame, scale bar, a north mark with the magnetic declination from Tab 2, page number, and the number of the next page outside each side that has one, such as `→ 2`); the layout is named like `Print_A4_P_5000`. Pages run from the top left of the range, and the ticked layers are fixed into the layout. More than 20 pages asks for confirmation. A print layout with unit polygons puts a title and geological legend panel to the right of the map (units youngest first, plus the symbols drawn); the title is typed in the panel, `subtitle` and `legend` are API only.
 
