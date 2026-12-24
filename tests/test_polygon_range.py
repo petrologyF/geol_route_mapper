@@ -44,7 +44,7 @@ class TestPolygonRange(unittest.TestCase):
         from geol_route_mapper.ui.map_tools import PolygonTool
 
         _, dock = self._dock()
-        box = dock.bm_range
+        box = dock.ex_range  # the basemap range has the survey area in this place
         texts = [b.text() for b in box.findChildren(QPushButton)]
         self.assertEqual(texts[:4], ["地図で指定", "今の表示範囲", "全体", "多角形で指定"])
         self.assertIsNone(box.polygon)
@@ -63,7 +63,7 @@ class TestPolygonRange(unittest.TestCase):
         self.assertTrue(QgsGeometry.fromWkt(wkt).equals(POLYGON))
         self.assertEqual(
             box.label.text(),
-            "対象範囲: 指定済み・多角形（約 0.3 km × 0.3 km）\n外接四角形で処理（多角形外も出力対象）",
+            "出力する範囲: 指定済み・多角形（約 0.3 km × 0.3 km）\n外接四角形で処理（多角形外も出力対象）",
         )
         self.assertIsNotNone(_outline(box))
 
@@ -82,7 +82,7 @@ class TestPolygonRange(unittest.TestCase):
         dock._start_rect_pick(box)
         dock._on_rect_selected(QgsRectangle(-43900, 27600, -43700, 27800))
         self.assertIsNone(box.polygon)
-        self.assertEqual(box.label.text(), "対象範囲: 指定済み（約 0.2 km × 0.2 km）")
+        self.assertEqual(box.label.text(), "出力する範囲: 指定済み（約 0.2 km × 0.2 km）")
 
         dock._start_polygon_pick(box)
         dock._on_polygon_selected(POLYGON)
