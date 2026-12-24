@@ -18,6 +18,7 @@ LEGACY_MODEL_PREFIX = "Model_"
 SUMMARY_KEY = "geolroutemapper/summary"
 IMPORT_KEY = "geolroutemapper/import"
 BASEMAP_NAME = "Basemap"
+BASEMAP_PREFIX = BASEMAP_NAME + "_"  # ``Basemap_<survey area>``: one basemap per area
 RANK_TRIAL, RANK_IMPORT, RANK_BASEMAP, RANK_OTHER = range(4)
 _TRIAL = re.compile(r"^(?:Trial|試行)_(\d+)_(.*)$")
 _COMPOSITE = re.compile(r"^Composite_(\d+)$")
@@ -84,7 +85,7 @@ def _rank(node):
             return RANK_TRIAL
         if node.customProperty(IMPORT_KEY):
             return RANK_IMPORT
-        if node.name() == BASEMAP_NAME:
+        if node.name() == BASEMAP_NAME or node.name().startswith(BASEMAP_PREFIX):
             return RANK_BASEMAP
     return RANK_OTHER
 
@@ -120,8 +121,9 @@ def add_import_group(root, name):
     return group
 
 
-def add_basemap_group(root):
-    """The ``Basemap`` group: below trials and imports, above the person's own layers.
+def add_basemap_group(root, name=BASEMAP_NAME):
+    """A basemap group (``Basemap`` or ``Basemap_<area>``): below trials and imports,
+    above the person's own layers.
 
     Field readings drawn with strike and dip marks stay above it: the marks hide
     next to nothing, and contours drawn over them make them hard to read.
@@ -130,7 +132,7 @@ def add_basemap_group(root):
     index = insertion_index(root, RANK_BASEMAP)
     while index < len(children) and _shows_marks(children[index]):
         index += 1
-    return root.insertGroup(index, BASEMAP_NAME)
+    return root.insertGroup(index, name)
 
 
 def _shows_marks(node):

@@ -84,6 +84,7 @@ class RangeSelector(QWidget):
     def _make_buttons(self):
         """The four range buttons in two rows, so that they fit a narrow dock."""
         grid = QGridLayout()
+        self._grid, self._buttons = grid, {}
         for index, (text, slot) in enumerate(
             (
                 ("地図で指定", lambda: self.pickRequested.emit(self)),
@@ -95,6 +96,7 @@ class RangeSelector(QWidget):
             button = QPushButton(text, self)
             button.clicked.connect(slot)
             grid.addWidget(button, index // 2, index % 2)
+            self._buttons[text] = button
         button.setToolTip(f"クリックで頂点を打ち、ダブルクリックで確定します。{POLYGON_NOTE}。")
         return grid
 
@@ -111,6 +113,20 @@ class RangeSelector(QWidget):
         self.set_extent(
             (QgsRectangle(canvas.extent()), crs_text(canvas.mapSettings().destinationCrs()))
         )
+
+    def replace_button(self, text, new_text, callback):
+        """Put a caller-defined button in the place of the standard button ``text``."""
+        old = self._buttons.pop(text)
+        row, column, _, _ = self._grid.getItemPosition(self._grid.indexOf(old))
+        self._grid.removeWidget(old)
+        old.setParent(None)
+        old.deleteLater()
+        button = QPushButton(new_text, self)
+        button.clicked.connect(lambda *_: self.pickCancelRequested.emit())
+        button.clicked.connect(lambda *_: callback())
+        self._grid.addWidget(button, row, column)
+        self._buttons[new_text] = button
+        return button
 
     def add_action(self, text, callback):
         """Add a caller-defined button below the standard ones."""

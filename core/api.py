@@ -728,7 +728,7 @@ class GeolRouteMapperAPI:
             extra_dems=joined or dock._extra_dems(),
         )
         dock._add_basemap_dems(run)
-        group = QgsProject.instance().layerTreeRoot().findGroup("Basemap")
+        group = QgsProject.instance().layerTreeRoot().findGroup(run.result.group_name)
         layers = [_layer_info(n.layer()) for n in group.findLayers() if n.layer()] if group else []
         warnings = []
         if run.result.roads_missing:

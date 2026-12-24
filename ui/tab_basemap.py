@@ -232,6 +232,7 @@ class BasemapTabMixin:
             label_mode=self.bm_label_mode.currentData(),
             fetch_roads=self.bm_fetch_roads.isChecked(),
             prefer_gsi=self.bm_road_source.currentData() == "gsi",
+            group_label=self._area_basemap_label(),
         )
 
     def _add_basemap_dems(self, run):

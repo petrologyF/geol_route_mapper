@@ -31,14 +31,14 @@ from qgis.PyQt.QtGui import QColor
 
 from .fonts import map_font
 from .dem import check_dem, fill_nodata, mosaic_dems, with_exact_range
-from .persistence import outputs_dir, persist_layers
+from .persistence import outputs_dir, persist_layers, safe_stem
 from .roads import fetch_osm_roads, set_credit
 from .structure_modeler import clip_dem_to_extent
 from .trials import default_trials_dir
 from . import layer_select, trial_groups
 from .utils import crs_text, ensure_projected_dem, log_info
 
-BASEMAP_GROUP_NAME = "Basemap"
+BASEMAP_GROUP_NAME = trial_groups.BASEMAP_NAME
 # Replaced on regeneration: the earlier two-group layout and its Japanese names.
 LEGACY_BASEMAP_GROUP_NAMES = (
     "Basemap_Contours_Only",
@@ -300,32 +300,50 @@ def generate_contours(
     return layers
 
 
-def create_basemap_groups(contour_layers, road_layer=None, project=None):
-    """Register the layers in one 'Basemap' group at the top of the layer tree.
+def basemap_group_name(label=None):
+    """``Basemap_<label>`` for a survey area, or ``Basemap`` without one."""
+    label = (label or "").strip()
+    return trial_groups.BASEMAP_PREFIX + label if label else BASEMAP_GROUP_NAME
+
+
+def create_basemap_groups(contour_layers, road_layer=None, project=None, name=None):
+    """Register the layers in one basemap group of the layer tree.
 
     Top to bottom: roads, index, main and auxiliary contours; the auxiliary ones
-    start switched off (print layouts add them). A previous basemap (including the older
-    two-group layout) is replaced, and its layers are removed from the project so
-    that none stay behind unseen. The group goes below trials and imported
-    data, above any background map such as GSI tiles.
+    start switched off (print layouts add them). Without ``name`` the group is
+    'Basemap': a previous one (including the older two-group layout) is replaced,
+    and its layers are removed from the project so that none stay behind unseen.
+    The group goes below trials and imported data, above any background map such
+    as GSI tiles. A ``name`` such as 'Basemap_<area>' replaces only the group of
+    that name, in its place, and leaves the other basemaps alone.
 
     Returns:
         QgsLayerTreeGroup: The created group.
     """
     proj = project or QgsProject.instance()
     root = proj.layerTreeRoot()
-    group_shown, layer_shown = None, {}
-    for name in (BASEMAP_GROUP_NAME,) + LEGACY_BASEMAP_GROUP_NAMES:
-        existing = root.findGroup(name)
+    group_shown, layer_shown, place = None, {}, None
+    if name and name != BASEMAP_GROUP_NAME:
+        replaced = (name,)
+    else:
+        name, replaced = BASEMAP_GROUP_NAME, (BASEMAP_GROUP_NAME,) + LEGACY_BASEMAP_GROUP_NAMES
+    for old_name in replaced:
+        existing = root.findGroup(old_name)
         if existing is not None:
             if group_shown is None:  # the person's choice survives a new run
                 group_shown = existing.itemVisibilityChecked()
             for node in existing.findLayers():
                 layer_shown.setdefault(node.name(), node.itemVisibilityChecked())
             proj.removeMapLayers([node.layerId() for node in existing.findLayers()])
-            root.removeChildNode(existing)
+            parent = existing.parent()
+            if name != BASEMAP_GROUP_NAME:  # an area's basemap keeps its place
+                place = (parent, parent.children().index(existing))
+            (parent if place is not None else root).removeChildNode(existing)
 
-    group = trial_groups.add_basemap_group(root)
+    if place is not None:
+        group = place[0].insertGroup(place[1], name)
+    else:
+        group = trial_groups.add_basemap_group(root, name)
     if road_layer is not None:
         set_credit(road_layer)
     for layer in (road_layer, *contour_layers):
@@ -371,12 +389,14 @@ class BasemapOptions:
     label_mode: str = LABEL_INDEX
     fetch_roads: bool = True
     prefer_gsi: bool = True
+    group_label: str = ""  # a survey area's name: the group becomes ``Basemap_<name>``
 
 
 @dataclass
 class BasemapResult:
     roads_missing: bool = False
     timing: str = ""
+    group_name: str = BASEMAP_GROUP_NAME
 
 
 SCRATCH_PREFIXES = ("geol_contours_", "geol_roads_")
@@ -435,17 +455,22 @@ def generate_basemap(proj_dem, options, folder, iface=None, road_picker=None):
     clock.lap("道路")
     made = [*contours, roads]
     scratch = _scratch_folders(made)
-    saved = {layer.name(): layer for layer in persist_layers(made, folder, "basemap")}
+    label = (options.group_label or "").strip()
+    stem = safe_stem(f"basemap_{label}") if label else "basemap"
+    saved = {layer.name(): layer for layer in persist_layers(made, folder, stem)}
     contours = [saved[layer.name()] for layer in contours]
     roads = None if roads is None else saved.get(roads.name())
     made = None  # let go of the scratch files before their folders are removed
     _remove_folders(scratch)
-    create_basemap_groups(contours, road_layer=roads)
+    group = create_basemap_groups(
+        contours, road_layer=roads, name=basemap_group_name(options.group_label)
+    )
     clock.lap("保存と表示")
     log_info(f"Basemap timing: {clock.text()}")
     return BasemapResult(
         roads_missing=options.fetch_roads and roads is None,
         timing=clock.text(),
+        group_name=group.name(),
     )
 
 
