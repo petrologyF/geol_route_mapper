@@ -28,6 +28,7 @@ from qgis.core import (
     QgsLineSymbol,
     QgsProject,
     QgsReferencedRectangle,
+    QgsRuleBasedRenderer,
     QgsSimpleLineSymbolLayer,
     QgsSingleSymbolRenderer,
     QgsVectorLayer,
@@ -37,8 +38,42 @@ from qgis.PyQt.QtGui import QColor
 
 from .utils import log_error, log_info, notify_user
 
-# One thin line: it stays quiet under hand-written notes in a black-and-white print.
+# One grey for every road class: it stays quiet under hand-written notes in a
+# black-and-white print. A road of unknown class (e.g. a local file) is one thin line.
 ROAD_COLOUR, ROAD_WIDTH, ROAD_OPACITY = "#555555", 0.35, 0.9
+
+# Road classes after the GSI Maps standard style (gsimaps-vector-experiment, data/std.json):
+# the line width at its zoom-15 stop in CSS pixels (1 px = 1/96 inch) and the dash pattern
+# in line widths, as in MapLibre "line-dasharray". GSI tells national, prefectural and
+# motorway roads apart only by colour; in grey they differ by width only.
+PX_MM = 25.4 / 96
+ROAD_CLASSES = {  # key: (label, width px, dash or None); the first one is the export style
+    "road_narrow": ("道路（幅3m未満・不明）", 1.5, None),
+    "road_3m": ("道路（幅3〜5.5m）", 2, None),
+    "road_5_5m": ("道路（幅5.5〜13m）", 3, None),
+    "road_13m": ("道路（幅13〜19.5m）", 4, None),
+    "road_19_5m": ("道路（幅19.5m以上）", 9, None),
+    "trail": ("徒歩道・石段", 1, (6, 1)),
+    "tunnel": ("トンネル内の道路", 0.5, (10, 8)),
+    "edge": ("道路縁・分離帯（地理院のズーム17用、非表示）", 2, None),
+}
+# GSI feature codes (ftCode) as the GSI style groups them: roads 2701-2703 and garden paths
+# 2711-2714 (normal, snow shed, bridge), footpaths 2721-2723, stone steps 2731-2734, roads in
+# tunnels 2704 and 2724. Road edges (22xx) and road structure lines (24xx) are drawn by GSI
+# only at zoom 17, in place of the centre lines.
+GSI_CAR_CODES = (2701, 2702, 2703, 2711, 2712, 2713, 2714)
+GSI_TRAIL_CODES = (2721, 2722, 2723, 2731, 2732, 2733, 2734)
+GSI_TUNNEL_CODES = (2704, 2724)
+GSI_EDGE_FILTER = 'coalesce("ft_code", 0) >= 2200 AND coalesce("ft_code", 0) < 2500'
+GSI_RANK_CLASSES = {1: "road_3m", 2: "road_5_5m", 3: "road_13m", 4: "road_19_5m"}  # rnkWidth
+# OSM highway values per class. OSM has no width rank, so this grouping is ours, not GSI's.
+OSM_CLASSES = {
+    "road_narrow": ("unclassified", "residential", "living_street", "service", "road", "track"),
+    "road_3m": ("tertiary", "tertiary_link"),
+    "road_5_5m": ("primary", "primary_link", "secondary", "secondary_link"),
+    "road_13m": ("motorway", "motorway_link", "trunk", "trunk_link"),
+    "trail": ("path", "footway", "steps", "bridleway", "cycleway", "pedestrian"),
+}
 
 OVERPASS_ENDPOINTS = (
     "https://overpass-api.de/api/interpreter",
@@ -116,7 +151,7 @@ def fetch_gsi_roads(extent, crs, timeout=15, download=_download):
         QgsCoordinateReferenceSystem("EPSG:3857"), crs, QgsProject.instance()
     )
     clip = QgsGeometry.fromRect(extent)
-    layer = QgsVectorLayer("MultiLineString?field=ft_code:integer", "Roads_GSI", "memory")
+    layer = QgsVectorLayer("MultiLineString?field=ft_code:integer&field=rnk_width:integer", "Roads_GSI", "memory")
     layer.setCrs(crs)
     features = []
     folder = tempfile.mkdtemp(prefix="geol_gsi_")
@@ -141,7 +176,8 @@ def fetch_gsi_roads(extent, crs, timeout=15, download=_download):
                 geometry.convertToMultiType()
                 feature = QgsFeature(layer.fields())
                 feature.setGeometry(geometry)
-                feature.setAttributes([item.items().get("ftCode")])
+                values = item.items()
+                feature.setAttributes([values.get("ftCode"), values.get("rnkWidth")])
                 features.append(feature)
     finally:  # the tiles are only read here; the road lines are in memory
         dataset = road = item = None
@@ -471,17 +507,91 @@ def fetch_osm_roads(
     return style_roads(road_layer)
 
 
-def style_roads(road_layer):
-    """Thin single grey line (replaces the older white-cased double line)."""
+def _line_symbol(width, dash=None):
+    """One grey line ``width`` mm wide; ``dash`` is a dash/gap pattern in mm."""
     colour = QColor(ROAD_COLOUR)
     colour.setAlphaF(ROAD_OPACITY)
-    line = QgsSimpleLineSymbolLayer(colour, ROAD_WIDTH)
-    line.setPenCapStyle(Qt.RoundCap)
+    line = QgsSimpleLineSymbolLayer(colour, width)
     line.setPenJoinStyle(Qt.RoundJoin)
+    if dash:
+        line.setPenCapStyle(Qt.FlatCap)  # round caps would close the short gaps
+        line.setUseCustomDashPattern(True)
+        line.setCustomDashVector(list(dash))
+    else:
+        line.setPenCapStyle(Qt.RoundCap)
     symbol = QgsLineSymbol()
     symbol.deleteSymbolLayer(0)
     symbol.appendSymbolLayer(line)
-    road_layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+    return symbol
+
+
+def _class_symbol(key):
+    """Symbol of a road class of ``ROAD_CLASSES``."""
+    width_px, dash = ROAD_CLASSES[key][1:]
+    return _line_symbol(
+        width_px * PX_MM, dash and [d * width_px * PX_MM for d in dash]
+    )
+
+
+def _in(field, values):
+    return f'coalesce("{field}", \'\') IN ({", ".join(repr(v) for v in values)})'
+
+
+def _gsi_filters(fields):
+    """``{class: expression}`` for a GSI layer (``ft_code``; ``rnk_width`` when present)."""
+
+    def codes(values):
+        return f'coalesce("ft_code", 0) IN ({", ".join(map(str, values))})'
+
+    rank = '"rnk_width"' if fields.indexOf("rnk_width") >= 0 else "NULL"
+    car = codes(GSI_CAR_CODES)
+    filters = {
+        "road_narrow": f"{car} AND coalesce({rank}, 0) NOT IN (1, 2, 3, 4)",
+        **{key: f"{car} AND {rank} = {value}" for value, key in GSI_RANK_CLASSES.items()},
+        "trail": codes(GSI_TRAIL_CODES),
+        "tunnel": codes(GSI_TUNNEL_CODES),
+        "edge": GSI_EDGE_FILTER,
+    }
+    known = GSI_CAR_CODES + GSI_TRAIL_CODES + GSI_TUNNEL_CODES
+    filters["other"] = f"NOT ({codes(known)}) AND NOT ({GSI_EDGE_FILTER})"
+    return filters
+
+
+def _osm_filters():
+    """``{class: expression}`` for an OSM layer (``highway``)."""
+    filters = {key: _in("highway", values) for key, values in OSM_CLASSES.items()}
+    known = [value for values in OSM_CLASSES.values() for value in values]
+    filters["other"] = f"NOT ({_in('highway', known)})"
+    return filters
+
+
+def style_roads(road_layer):
+    """Grey road lines by class, after the GSI Maps road style.
+
+    GSI roads (``ft_code``) and OSM roads (``highway``) get one rule per class, so each
+    class can be restyled by hand; the road edges of GSI zoom 17 are kept as a rule that
+    is switched off. A layer with neither field (a local file) keeps one thin line.
+    """
+    fields = road_layer.fields()
+    if fields.indexOf("ft_code") >= 0:
+        filters = _gsi_filters(fields)
+    elif fields.indexOf("highway") >= 0:
+        filters = _osm_filters()
+    else:
+        filters = None
+    if filters is None:
+        road_layer.setRenderer(QgsSingleSymbolRenderer(_line_symbol(ROAD_WIDTH)))
+    else:
+        root = QgsRuleBasedRenderer.Rule(None)
+        for key, expression in filters.items():
+            if key == "other":
+                symbol, label = _line_symbol(ROAD_WIDTH), "その他（分類なし）"
+            else:
+                symbol, label = _class_symbol(key), ROAD_CLASSES[key][0]
+            rule = QgsRuleBasedRenderer.Rule(symbol, 0, 0, expression, label)
+            rule.setActive(key != "edge")
+            root.appendChild(rule)
+        road_layer.setRenderer(QgsRuleBasedRenderer(root))
     road_layer.setOpacity(1.0)
     road_layer.triggerRepaint()
     return road_layer
