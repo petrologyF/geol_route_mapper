@@ -53,6 +53,7 @@ from ..core.persistence import (
     outputs_dir,
     persist_layers,
     safe_stem,
+    scratch_copies,
 )
 from ..core.models import get_model
 from ..core.stratigraphy import unit_colour_map
@@ -88,6 +89,7 @@ from .common import (
     COORD_PROJECTED,
     WGS84,
     OUTCROPS_KEY,
+    SCRATCH_NOTE,
     _value_range,
     _table_rows,
 )
@@ -412,7 +414,9 @@ class ModelTabMixin:
 
         ``executed_by`` (``"ui"`` or ``"api"``) is kept in the trial JSON. After the run,
         ``self._last_trial`` holds ``worst_misfit_m`` and ``json_path`` for the caller.
+        With the scratch box on (panel runs only), the layers stay in memory and no JSON is written.
         """
+        scratch = self._use_scratch(executed_by)
         proj_dem = ensure_projected_dem(dem, iface=self.iface)
         model_name = (trial_data.get("model_name") or "hypothesis").strip()
         trial_index, group_name = self._next_trial_name(model_name)
@@ -426,11 +430,14 @@ class ModelTabMixin:
             proj_dem, trial_data, params, group_name, surface["stratum_path"]
         )
         self._register_trial_group(
-            group_name, model_name, trial_data, params, proj_dem, surface["contours"], point_layers, worst_misfit
+            group_name, model_name, trial_data, params, proj_dem, surface["contours"], point_layers, worst_misfit,
+            scratch=scratch,
         )
         self.sync_hypothesis_groups(active_group_name=group_name)
         json_path = (
-            self._save_trial_record(dem, proj_dem, trial_data, group_name, trial_index) if save_json else None
+            self._save_trial_record(dem, proj_dem, trial_data, group_name, trial_index)
+            if save_json and not scratch
+            else None
         )
         self._last_trial = {
             "worst_misfit_m": worst_misfit,
@@ -501,17 +508,17 @@ class ModelTabMixin:
         return layers, worst_misfit, checks
 
     def _register_trial_group(
-        self, group_name, model_name, trial_data, params, proj_dem, contours, point_layers, worst_misfit
+        self, group_name, model_name, trial_data, params, proj_dem, contours, point_layers, worst_misfit,
+        scratch=False,
     ):
-        """Save the layers, add the ``Trial_NN_`` group and keep the trial in its properties."""
-        saved = {
-            layer.name(): layer
-            for layer in persist_layers(
-                [contours["stratum_contours_layer"], contours["boundary_layer"], *point_layers],
-                outputs_dir(default_trials_dir()),
-                group_name,
-            )
-        }
+        """Save the layers (``scratch``: memory copies), add the ``Trial_NN_`` group and keep the trial in it."""
+        made = [contours["stratum_contours_layer"], contours["boundary_layer"], *point_layers]
+        kept = (
+            scratch_copies(made)
+            if scratch
+            else persist_layers(made, outputs_dir(default_trials_dir()), group_name)
+        )
+        saved = {layer.name(): layer for layer in kept}
         group = register_hypothesis_group(
             group_name,
             saved.pop(f"Stratum_Contours_{group_name}", None),
@@ -597,10 +604,14 @@ class ModelTabMixin:
 
     def _notify_trial_created(self, group_name):
         caution = self._no_boundary_note + self._show_run_warnings()
+        if self._use_scratch():  # only the panel's run announces a trial
+            done = f"仮説グループ「{group_name}」を作成しました。" + SCRATCH_NOTE
+        else:
+            done = f"仮説グループ「{group_name}」を作成・保存しました。" + self._unsaved_note()
         notify_user(
             self.iface,
             "GeolRouteMapper",
-            f"仮説グループ「{group_name}」を作成・保存しました。" + self._unsaved_note() + caution,
+            done + caution,
             level=Qgis.Warning if caution else Qgis.Success,
             duration=10 if caution else 5,
         )

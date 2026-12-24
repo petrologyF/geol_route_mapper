@@ -39,6 +39,7 @@ MIN_ROWS = 3
 LARGE_DEM_CELLS = 25_000_000
 # Saved with the project in addition to the outcrop input.
 SAVED_WIDGETS = (
+    "scratch_output",
     "bm_contour_interval",
     "bm_index_interval",
     "bm_aux_enabled",

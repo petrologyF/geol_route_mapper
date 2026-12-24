@@ -29,6 +29,9 @@ FROM_DEM = "（DEM から取得）"
 OUTCROPS_KEY = "geol_route_mapper/profile_outcrops"
 
 
+SCRATCH_NOTE = "（一時スクラッチレイヤで作りました。ファイルには保存していません。QGIS を閉じると消えます）"
+
+
 def _shrinkable(combo):
     """Let a combo box be narrower than its longest item."""
     combo.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)

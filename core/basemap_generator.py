@@ -31,7 +31,7 @@ from qgis.PyQt.QtGui import QColor
 
 from .fonts import map_font
 from .dem import check_dem, fill_nodata, mosaic_dems, with_exact_range
-from .persistence import outputs_dir, persist_layers
+from .persistence import outputs_dir, persist_layers, scratch_copies
 from .roads import fetch_osm_roads, set_credit
 from .structure_modeler import clip_dem_to_extent
 from .trials import default_trials_dir
@@ -380,6 +380,8 @@ class BasemapResult:
 
 
 SCRATCH_PREFIXES = ("geol_contours_", "geol_roads_")
+# Rasters of a scratch basemap: never removed here, the DEM layers read them.
+SCRATCH_RASTER_PREFIX = "geol_scratch_"
 
 
 def _scratch_folders(layers):
@@ -410,10 +412,12 @@ def generate_basemap(proj_dem, options, folder, iface=None, road_picker=None):
 
     ``proj_dem`` should already be cut to the target range: contours of a large
     DEM are what takes the time. ``road_picker`` returns a local road file path
-    ("" when the user cancels, which only skips the roads).
+    ("" when the user cancels, which only skips the roads). ``folder`` None makes
+    the layers as scratch (memory) layers, written to no file.
     """
     clock = StepClock()
-    os.makedirs(folder, exist_ok=True)
+    if folder is not None:
+        os.makedirs(folder, exist_ok=True)
     contours = generate_contours(
         proj_dem,
         interval=options.contour_interval,
@@ -435,7 +439,9 @@ def generate_basemap(proj_dem, options, folder, iface=None, road_picker=None):
     clock.lap("道路")
     made = [*contours, roads]
     scratch = _scratch_folders(made)
-    saved = {layer.name(): layer for layer in persist_layers(made, folder, "basemap")}
+    kept = scratch_copies(made) if folder is None else persist_layers(made, folder, "basemap")
+    saved = {layer.name(): layer for layer in kept}
+    kept = None
     contours = [saved[layer.name()] for layer in contours]
     roads = None if roads is None else saved.get(roads.name())
     made = None  # let go of the scratch files before their folders are removed
@@ -531,6 +537,7 @@ def build_basemap(
     iface=None,
     folder=None,
     extra_dems=None,
+    scratch=False,
 ):
     """The whole basemap run, shared by the panel and the Python API.
 
@@ -538,13 +545,18 @@ def build_basemap(
     join the ``extra_dems`` layers to it (if any), cut to ``extent``
     ``(QgsRectangle, authid)``, then ``generate_basemap``.
     Never opens a dialog; ``road_picker`` is the only way a file is asked for.
+    ``scratch`` makes the vector layers as memory layers; the rasters (filled and
+    joined DEMs) then go to a new temporary folder instead of ``folder``.
 
     Raises:
         ValueError: The DEM cannot be used (Japanese message with the next step).
     """
     check_dem(dem)
-    folder = folder or outputs_dir(default_trials_dir())
-    os.makedirs(folder, exist_ok=True)
+    if scratch:
+        folder = tempfile.mkdtemp(prefix=SCRATCH_RASTER_PREFIX)
+    else:
+        folder = folder or outputs_dir(default_trials_dir())
+        os.makedirs(folder, exist_ok=True)
     source, filled = dem, None  # ``source`` stays the layer the person chose
     if fill_distance:
         used = fill_nodata(dem, fill_distance, output_dir=folder, iface=iface)
@@ -556,7 +568,7 @@ def build_basemap(
         proj_dem = mosaic
     if extent is not None:
         proj_dem = clip_layer(proj_dem, extent)
-    result = generate_basemap(proj_dem, options, folder, iface, road_picker)
+    result = generate_basemap(proj_dem, options, None if scratch else folder, iface, road_picker)
     remember_basemap_extent(proj_dem)
     return BasemapRun(
         result=result, dem=source, filled_dem=filled, proj_dem=proj_dem, mosaic_dem=mosaic

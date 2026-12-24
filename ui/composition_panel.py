@@ -70,12 +70,16 @@ class CompositionMixin:
         return plan
 
     def run_composition_for(self, dem, executed_by="ui", save_json=True, progress=None, **choices):
-        """Plan and draw; ``ValueError`` (the messages, one per line) when the plan has errors."""
+        """Plan and draw; ``ValueError`` (the messages, one per line) when the plan has errors.
+
+        With the scratch box on (panel runs only), the layers stay in memory and no record is written.
+        """
         proj_dem, strat, rows, options = self.composition_inputs(dem, **choices)
+        scratch = self._use_scratch(executed_by)
         result = composition.run_composition(
             proj_dem, strat, rows, proj_dem.crs().authid(), options,
-            outputs_dir(default_trials_dir()), self._trials_dir(), executed_by=executed_by, save_json=save_json,
-            progress=progress, source_layer=dem,
+            None if scratch else outputs_dir(default_trials_dir()), self._trials_dir(), executed_by=executed_by,
+            save_json=save_json and not scratch, progress=progress, source_layer=dem,
         )
         self._last_composition = result
         self.sync_hypothesis_groups()
@@ -88,7 +92,8 @@ class CompositionMixin:
         proj_dem = self._projected_dem(dem)
         result = composition.reload_composition(
             proj_dem, record, proj_dem.crs().authid(),
-            outputs_dir(default_trials_dir()), self._trials_dir(), executed_by=executed_by,
+            None if self._use_scratch(executed_by) else outputs_dir(default_trials_dir()), self._trials_dir(),
+            executed_by=executed_by,
         )
         self._last_composition = result
         self.sync_hypothesis_groups()
