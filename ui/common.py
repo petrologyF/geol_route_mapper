@@ -1,10 +1,12 @@
 # -*- coding: utf-8 -*-
 """Constants and small widgets shared by the three tabs."""
 
+from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QComboBox,
     QStackedWidget,
 )
+from qgis.gui import QgsColorButton
 from osgeo import gdal
 
 from .theme import mark_primary
@@ -12,6 +14,17 @@ from .theme import mark_primary
 def _style_primary(button):
     """Give a main-action button the solid style (see ``ui/theme.py``)."""
     mark_primary(button)
+
+
+def colour_button(parent, colour, title, tip):
+    """A colour button starting at ``colour``, which its menu also offers as the default."""
+    button = QgsColorButton(parent, title)
+    button.setColor(QColor(colour))
+    button.setDefaultColor(QColor(colour))
+    button.setAllowOpacity(False)
+    button.setShowNoColor(False)
+    button.setToolTip(tip)
+    return button
 
 
 COORD_LATLON = "latlon"
@@ -27,6 +40,9 @@ FROM_DEM = "（DEM から取得）"
 
 
 OUTCROPS_KEY = "geol_route_mapper/profile_outcrops"
+
+
+SCRATCH_NOTE = "（一時スクラッチレイヤで作りました。ファイルには保存していません。QGIS を閉じると消えます）"
 
 
 def _shrinkable(combo):

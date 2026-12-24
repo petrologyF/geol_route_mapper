@@ -31,7 +31,7 @@ from qgis.PyQt.QtGui import QColor
 
 from .fonts import map_font
 from .dem import check_dem, fill_nodata, mosaic_dems, with_exact_range
-from .persistence import outputs_dir, persist_layers
+from .persistence import outputs_dir, persist_layers, scratch_copies
 from .roads import fetch_osm_roads, set_credit
 from .structure_modeler import clip_dem_to_extent
 from .trials import default_trials_dir
@@ -61,6 +61,19 @@ ROLE_STYLES = {
     ROLE_MAIN: (MAIN_COLOUR, MAIN_WIDTH),
     ROLE_AUX: (AUX_COLOUR, AUX_WIDTH),
 }
+# One colour can be chosen for all contours. Every class keeps that colour and
+# differs by width and opacity; on white the default colour looks like the greys above.
+DEFAULT_CONTOUR_COLOUR = INDEX_COLOUR
+ROLE_OPACITY = {ROLE_INDEX: 1.0, ROLE_MAIN: 102 / 153, ROLE_AUX: 82 / 153}
+
+
+def contour_styles(colour=None):
+    """``{role: ("#RRGGBB", opacity)}``; None (or the default colour unchanged) keeps the greys."""
+    base = QColor(str(colour or ""))
+    if not base.isValid() or base.name().upper() == DEFAULT_CONTOUR_COLOUR:
+        return {role: (style[0].upper(), 1.0) for role, style in ROLE_STYLES.items()}
+    name = base.name().upper()
+    return {role: (name, ROLE_OPACITY[role]) for role in ROLE_STYLES}
 
 
 LABEL_NONE = "none"
@@ -136,12 +149,17 @@ def apply_contour_labels(
     contour_layer.triggerRepaint()
 
 
-def style_contour_layer(contour_layer, role=ROLE_INDEX, field_name="ELEV", label_mode=LABEL_INDEX):
-    """Give a layer holding one class of contour its line, labels and role mark."""
-    colour, width = ROLE_STYLES[role]
+def style_contour_layer(contour_layer, role=ROLE_INDEX, field_name="ELEV", label_mode=LABEL_INDEX, colour=None):
+    """Give a layer holding one class of contour its line, labels and role mark.
+
+    ``colour`` is the chosen contour colour (see ``contour_styles``); None keeps the greys.
+    """
+    width = ROLE_STYLES[role][1]
+    colour, opacity = contour_styles(colour)[role]
     symbol = QgsLineSymbol.createSimple(
         {"color": colour, "width": f"{width:.2f}", "line_style": "solid"}
     )
+    symbol.setOpacity(opacity)
     contour_layer.setRenderer(QgsSingleSymbolRenderer(symbol))
     contour_layer.setCustomProperty(ROLE_PROPERTY, role)
     apply_contour_labels(contour_layer, field_name=field_name, mode=label_mode, role=role)
@@ -256,6 +274,7 @@ def generate_contours(
     field_name="ELEV",
     label_mode=LABEL_INDEX,
     aux_interval=None,
+    colour=None,
 ):
     """Generate contour layers from a DEM into a physical GeoPackage with the GDAL contour API.
 
@@ -270,6 +289,7 @@ def generate_contours(
         field_name (str): Attribute field name for elevation.
         label_mode (str): Elevation label mode.
         aux_interval (float, optional): Auxiliary contour interval, or None for none.
+        colour (str, optional): Chosen contour colour; None keeps the greys.
 
     Returns:
         list[QgsVectorLayer]: Styled layers, index contours first (the top of the tree).
@@ -295,7 +315,7 @@ def generate_contours(
         layer = QgsVectorLayer(out, name, "ogr")
         if not layer.isValid() or not layer.setSubsetString(expression):
             raise RuntimeError(f"Failed to load generated contour layer from {out}")
-        style_contour_layer(layer, role, field_name=field_name, label_mode=label_mode)
+        style_contour_layer(layer, role, field_name=field_name, label_mode=label_mode, colour=colour)
         layers.append(layer)
     return layers
 
@@ -369,6 +389,7 @@ class BasemapOptions:
     aux_interval: float = 1.0
     aux_enabled: bool = True
     label_mode: str = LABEL_INDEX
+    contour_colour: str = DEFAULT_CONTOUR_COLOUR
     fetch_roads: bool = True
     prefer_gsi: bool = True
 
@@ -380,6 +401,8 @@ class BasemapResult:
 
 
 SCRATCH_PREFIXES = ("geol_contours_", "geol_roads_")
+# Rasters of a scratch basemap: never removed here, the DEM layers read them.
+SCRATCH_RASTER_PREFIX = "geol_scratch_"
 
 
 def _scratch_folders(layers):
@@ -410,16 +433,19 @@ def generate_basemap(proj_dem, options, folder, iface=None, road_picker=None):
 
     ``proj_dem`` should already be cut to the target range: contours of a large
     DEM are what takes the time. ``road_picker`` returns a local road file path
-    ("" when the user cancels, which only skips the roads).
+    ("" when the user cancels, which only skips the roads). ``folder`` None makes
+    the layers as scratch (memory) layers, written to no file.
     """
     clock = StepClock()
-    os.makedirs(folder, exist_ok=True)
+    if folder is not None:
+        os.makedirs(folder, exist_ok=True)
     contours = generate_contours(
         proj_dem,
         interval=options.contour_interval,
         index_interval=options.index_interval,
         label_mode=options.label_mode,
         aux_interval=options.aux_interval if options.aux_enabled else None,
+        colour=options.contour_colour,
     )
     clock.lap("等高線")
     roads = None
@@ -435,7 +461,9 @@ def generate_basemap(proj_dem, options, folder, iface=None, road_picker=None):
     clock.lap("道路")
     made = [*contours, roads]
     scratch = _scratch_folders(made)
-    saved = {layer.name(): layer for layer in persist_layers(made, folder, "basemap")}
+    kept = scratch_copies(made) if folder is None else persist_layers(made, folder, "basemap")
+    saved = {layer.name(): layer for layer in kept}
+    kept = None
     contours = [saved[layer.name()] for layer in contours]
     roads = None if roads is None else saved.get(roads.name())
     made = None  # let go of the scratch files before their folders are removed
@@ -531,6 +559,7 @@ def build_basemap(
     iface=None,
     folder=None,
     extra_dems=None,
+    scratch=False,
 ):
     """The whole basemap run, shared by the panel and the Python API.
 
@@ -538,13 +567,18 @@ def build_basemap(
     join the ``extra_dems`` layers to it (if any), cut to ``extent``
     ``(QgsRectangle, authid)``, then ``generate_basemap``.
     Never opens a dialog; ``road_picker`` is the only way a file is asked for.
+    ``scratch`` makes the vector layers as memory layers; the rasters (filled and
+    joined DEMs) then go to a new temporary folder instead of ``folder``.
 
     Raises:
         ValueError: The DEM cannot be used (Japanese message with the next step).
     """
     check_dem(dem)
-    folder = folder or outputs_dir(default_trials_dir())
-    os.makedirs(folder, exist_ok=True)
+    if scratch:
+        folder = tempfile.mkdtemp(prefix=SCRATCH_RASTER_PREFIX)
+    else:
+        folder = folder or outputs_dir(default_trials_dir())
+        os.makedirs(folder, exist_ok=True)
     source, filled = dem, None  # ``source`` stays the layer the person chose
     if fill_distance:
         used = fill_nodata(dem, fill_distance, output_dir=folder, iface=iface)
@@ -556,7 +590,7 @@ def build_basemap(
         proj_dem = mosaic
     if extent is not None:
         proj_dem = clip_layer(proj_dem, extent)
-    result = generate_basemap(proj_dem, options, folder, iface, road_picker)
+    result = generate_basemap(proj_dem, options, None if scratch else folder, iface, road_picker)
     remember_basemap_extent(proj_dem)
     return BasemapRun(
         result=result, dem=source, filled_dem=filled, proj_dem=proj_dem, mosaic_dem=mosaic

@@ -22,7 +22,8 @@ from qgis.PyQt.QtWidgets import (
 )
 from qgis.gui import QgsCollapsibleGroupBox
 
-from .common import COORD_LATLON, COORD_PROJECTED, _shrinkable
+from ..core.trial_style import BOUNDARY_COLOUR, CONTOUR_COLOUR
+from .common import COORD_LATLON, COORD_PROJECTED, _shrinkable, colour_button
 from .outcrop_table import COL_ENABLED, COL_LABEL
 from .theme import mark_hint
 
@@ -142,10 +143,18 @@ class ModelLayoutMixin:
         self.cv_method_panel = self._build_curved_method_panel(box)
         column.addWidget(self.pl_method_panel)
         column.addWidget(self.cv_method_panel)
+        column.addWidget(self._build_model_range(box))
         column.addWidget(self._detail_box)
         self.st_radio_planar.toggled.connect(lambda checked: self._show_model_page(0 if checked else 1))
         self._show_model_page(1)
         return box
+
+    def _build_model_range(self, parent):
+        """Where the contours and boundaries are drawn; empty is the whole DEM."""
+        selector = self.st_range = self._make_range("モデル範囲", self.st_dem_combo, parent)
+        selector.setToolTip("地層等高線・境界線を作図する範囲です。絞ると速くなります。")
+        selector.add_action("ベースマップと同じ", lambda: self._use_basemap_extent(selector))
+        return selector
 
     def _build_curved_method_panel(self, parent):
         panel = QWidget(parent)
@@ -178,6 +187,11 @@ class ModelLayoutMixin:
         self.st_coord_label.setWordWrap(True)
         form.addRow(self.st_coord_label)
         form.addRow("地層等高線間隔:", self._build_interval_row(box))
+        tip = "次に作る試行の色です。試行の JSON に保存し、再描画でも使います。"
+        self.st_contour_colour = colour_button(box, CONTOUR_COLOUR, "地層等高線の色", tip)
+        form.addRow("地層等高線の色:", self.st_contour_colour)
+        self.st_boundary_colour = colour_button(box, BOUNDARY_COLOUR, "地質境界線の色", tip)
+        form.addRow("地質境界線の色:", self.st_boundary_colour)
         self.st_declination.valueChanged.connect(self._update_detail_title)
         self.st_contour_interval.valueChanged.connect(self._update_detail_title)
         self._update_detail_title()

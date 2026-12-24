@@ -27,7 +27,7 @@ from .azimuth import corrected_params
 from .boundary_rows import DIP, KIND, KIND_ATTITUDE, KIND_BOUNDARY, LABEL, STRIKE, TABLE_ROW, X, Y, Z, has_attitude, normalise_rows
 from .models import get_model
 from .outcrop_points import create_attitude_layer
-from .persistence import persist_layers, safe_stem
+from .persistence import persist_layers, safe_stem, scratch_copies
 from .structure_modeler import (
     _read_dem_grid,
     _write_float_geotiff,
@@ -468,7 +468,8 @@ def run_composition(
         options: ``smoothness``, ``integration``, ``contour_interval``,
             ``declination_west_deg`` and ``azimuth_correction_deg``; optional ``polygons``
             (default True) draws the unit polygons and styles the contacts for a geological map.
-        folder: where the vector layers are saved; ``trials_dir``: where the JSON goes.
+        folder: where the vector layers are saved (None: scratch memory layers, no file);
+            ``trials_dir``: where the JSON goes.
         progress: optional ``progress(done, total, text) -> bool`` called before each contact is
             drawn; ``False`` stops the run (``CompositionCancelled``) before anything is saved or added.
         source_layer: the DEM layer the person chose, when ``dem_layer`` is its reprojected copy; the
@@ -560,14 +561,16 @@ def _draw(dem_layer, strat, rows, corrected, crs, options, composed, raster, gro
         marks = _attitude_layer(
             rows, corrected, crs, f"Attitudes_{group_name}", stratigraphy.unit_colour_map(strat)
         )
-        # persist_layers copies everything into a GeoPackage in ``folder``: the saved layers never read work_dir
+        # persist_layers copies everything into a GeoPackage in ``folder`` (None: into memory, no file):
+        # the saved layers never read work_dir
         fill_list = [fills] if fills else []  # last: the fills lie under every line and symbol
-        saved = persist_layers(([marks] if marks else []) + layers + fill_list, folder, group_name)
+        made = ([marks] if marks else []) + layers + fill_list
+        saved = scratch_copies(made) if folder is None else persist_layers(made, folder, group_name)
         group = _register(group_name, saved, len(reports))
         return {"summary": {"contacts": reports, "layers": [layer.name() for layer in saved]}, "group": group}
     finally:  # done, failed or cancelled: the layers on work_dir hold their files open, so let them go first
         per_contact.clear()
-        layers = marks = fills = fill_list = None
+        layers = marks = fills = fill_list = made = None
         gc.collect()
         shutil.rmtree(work_dir, ignore_errors=True)
 

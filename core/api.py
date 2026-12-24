@@ -1077,7 +1077,7 @@ class GeolRouteMapperAPI:
                 "strike_deg": float(strike_deg),
                 "dip_deg": float(dip_deg),
             },
-            "style": {"boundary_color": "#D32F2F", "contour_color": "#7B1FA2"},
+            "style": dock._trial_style(),
         }
         get_model("planar").validate(trial_data["params"])
         dock._add_latlon(trial_data)
@@ -1148,7 +1148,7 @@ class GeolRouteMapperAPI:
             "stratigraphy": dock.stratigraphy_for_run(stratigraphy.triples_from_params(params)),
             "contour_interval": dock.st_contour_interval.value(),
             "params": params,
-            "style": {"boundary_color": "#D32F2F", "contour_color": "#7B1FA2"},
+            "style": dock._trial_style(),
         }
         dock._add_latlon(trial_data)
         dock._add_azimuth_correction(trial_data)
@@ -1199,7 +1199,7 @@ class GeolRouteMapperAPI:
                 "control_points": points,
                 "outcrop_attitudes": attitudes,
             },
-            "style": {"boundary_color": "#D32F2F", "contour_color": "#7B1FA2"},
+            "style": dock._trial_style(),
         }
         dock._add_latlon(trial_data)
         dock._add_azimuth_correction(trial_data)

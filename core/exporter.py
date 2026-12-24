@@ -30,10 +30,11 @@ def _sanitize_filename(name):
 
 
 def _extract_layer_style_attrs(layer, stratum_name=None):
-    """Extract stroke color, fill color, stroke width, and stratum name from a vector layer."""
+    """Extract stroke color, fill color, stroke width, opacity and stratum name from a vector layer."""
     color_hex = "#333333"
     fill_hex = "#14b8a6"
     width_val = 0.5
+    opacity_val = 1.0
     is_polygon = layer.geometryType() == QgsWkbTypes.PolygonGeometry
     renderer = layer.renderer()
     if renderer is not None:
@@ -66,9 +67,13 @@ def _extract_layer_style_attrs(layer, stratum_name=None):
                         width_val = float(sym.width())
                 except Exception:
                     pass
+            try:
+                opacity_val = float(sym.opacity())
+            except Exception:
+                pass
 
     resolved_name = stratum_name if stratum_name is not None else layer.name()
-    return str(color_hex), str(fill_hex), float(width_val), str(resolved_name)
+    return str(color_hex), str(fill_hex), float(width_val), str(resolved_name), float(opacity_val)
 
 
 def _clone_with_style_attributes(layer, stratum_name=None):
@@ -88,6 +93,8 @@ def _clone_with_style_attributes(layer, stratum_name=None):
         new_fields.append(_make_field("fill_color", "string", 16))
     if "stroke_width" not in existing_names:
         new_fields.append(_make_field("stroke_width", "double"))
+    if "stroke_opacity" not in existing_names:
+        new_fields.append(_make_field("stroke_opacity", "double"))
     if "stratum_name" not in existing_names:
         new_fields.append(_make_field("stratum_name", "string", 128))
 
@@ -106,7 +113,7 @@ def _clone_with_style_attributes(layer, stratum_name=None):
     prov.addAttributes(new_fields)
     mem_layer.updateFields()
 
-    color_hex, fill_hex, width_val, s_name = _extract_layer_style_attrs(
+    color_hex, fill_hex, width_val, s_name, opacity_val = _extract_layer_style_attrs(
         layer, stratum_name=stratum_name
     )
     target_fields = mem_layer.fields()
@@ -120,6 +127,7 @@ def _clone_with_style_attributes(layer, stratum_name=None):
         if is_polygon:
             dst_feat.setAttribute("fill_color", fill_hex)
         dst_feat.setAttribute("stroke_width", width_val)
+        dst_feat.setAttribute("stroke_opacity", opacity_val)
         dst_feat.setAttribute("stratum_name", s_name)
         if credit:
             dst_feat.setAttribute("attribution", credit)
@@ -148,7 +156,7 @@ def export_layers_to_vector(
 ):
     """Batch-export vector layers to EPSG:4326 UTF-8 GeoJSON or FlatGeobuf.
 
-    Adds ``stroke_color``, ``stroke_width``, and ``stratum_name`` attribute
+    Adds ``stroke_color``, ``stroke_width``, ``stroke_opacity`` and ``stratum_name`` attribute
     fields to each exported feature using ``QgsVectorFileWriter.writeAsVectorFormatV3``.
 
     Args:

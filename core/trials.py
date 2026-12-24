@@ -13,7 +13,7 @@ from .utils import log_info
 TRIAL_SCHEMA_VERSION = 4
 # Fields of schema 1 and 2 that no longer exist.
 _DROPPED_KEYS = ("outcrops", "dip_only_weight", "alpha_overlay", "intersections",
-                 "trust_distance", "elev_min", "elev_max", "extent")
+                 "trust_distance", "elev_min", "elev_max")
 _DROPPED_PARAMS = ("alpha", "rbf_sigma", "regularization", "dip_only_attitudes")
 
 

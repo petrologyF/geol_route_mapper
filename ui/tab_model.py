@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -30,6 +31,7 @@ from qgis.core import (
     QgsCoordinateTransform,
     QgsPointXY,
     QgsProject,
+    QgsRectangle,
 )
 from ..core import trial_groups
 from ..core.azimuth import (
@@ -53,10 +55,12 @@ from ..core.persistence import (
     outputs_dir,
     persist_layers,
     safe_stem,
+    scratch_copies,
 )
 from ..core.models import get_model
 from ..core.stratigraphy import unit_colour_map
 from ..core.trial_crs import reproject_trial
+from ..core.trial_style import trial_colours
 from ..core.trials import (
     default_trials_dir,
     load_trial_json,
@@ -64,6 +68,7 @@ from ..core.trials import (
     save_trial_json,
 )
 from ..core.structure_modeler import (
+    clip_dem_to_extent,
     extract_stratum_contours_and_boundary,
     load_stratum_contour_layers,
     register_hypothesis_group,
@@ -88,11 +93,10 @@ from .common import (
     COORD_PROJECTED,
     WGS84,
     OUTCROPS_KEY,
+    SCRATCH_NOTE,
     _value_range,
     _table_rows,
 )
-
-TRIAL_STYLE = {"boundary_color": "#D32F2F", "contour_color": "#7B1FA2"}
 
 
 class ModelTabMixin:
@@ -361,8 +365,13 @@ class ModelTabMixin:
             level=Qgis.Warning if failed else Qgis.Success,
         )
 
-    def _compute_stratum(self, mode, params, dem_path, stratum_path, work_dir, group_name, interval):
-        """Build the stratum surface and its contours in a worker thread, with a progress bar."""
+    def _compute_stratum(
+        self, mode, params, dem_path, stratum_path, work_dir, group_name, interval, extent=None
+    ):
+        """Build the stratum surface and its contours in a worker thread, with a progress bar.
+
+        ``extent`` (``[xmin, ymin, xmax, ymax]`` in the DEM CRS) clips the lines; None keeps all.
+        """
         model = get_model(mode)
         model.validate(params)
         notes = {}
@@ -377,6 +386,7 @@ class ModelTabMixin:
                 output_dir=work_dir,
                 contour_interval=interval,
                 model_name=group_name,
+                extent=extent,
                 load_layers=False,
             )
             report(95, "レイヤを読み込んでいます…")
@@ -412,7 +422,9 @@ class ModelTabMixin:
 
         ``executed_by`` (``"ui"`` or ``"api"``) is kept in the trial JSON. After the run,
         ``self._last_trial`` holds ``worst_misfit_m`` and ``json_path`` for the caller.
+        With the scratch box on (panel runs only), the layers stay in memory and no JSON is written.
         """
+        scratch = self._use_scratch(executed_by)
         proj_dem = ensure_projected_dem(dem, iface=self.iface)
         model_name = (trial_data.get("model_name") or "hypothesis").strip()
         trial_index, group_name = self._next_trial_name(model_name)
@@ -426,11 +438,14 @@ class ModelTabMixin:
             proj_dem, trial_data, params, group_name, surface["stratum_path"]
         )
         self._register_trial_group(
-            group_name, model_name, trial_data, params, proj_dem, surface["contours"], point_layers, worst_misfit
+            group_name, model_name, trial_data, params, proj_dem, surface["contours"], point_layers, worst_misfit,
+            scratch=scratch,
         )
         self.sync_hypothesis_groups(active_group_name=group_name)
         json_path = (
-            self._save_trial_record(dem, proj_dem, trial_data, group_name, trial_index) if save_json else None
+            self._save_trial_record(dem, proj_dem, trial_data, group_name, trial_index)
+            if save_json and not scratch
+            else None
         )
         self._last_trial = {
             "worst_misfit_m": worst_misfit,
@@ -454,16 +469,19 @@ class ModelTabMixin:
         work_dir = tempfile.mkdtemp(prefix="geol_hyp_")
         stratum_path = os.path.join(work_dir, f"{safe_stem(group_name)}_stratum.tif")
         dem_path = proj_dem.source()
+        extent = trial_data.get("extent")  # the model range, already in the DEM CRS
+        if extent:
+            dem_path = clip_dem_to_extent(dem_path, extent, os.path.join(work_dir, "dem_clip.tif"))
         raw_res, notes = self._compute_stratum(
             trial_data["mode"], params, dem_path, stratum_path, work_dir, group_name,
-            trial_data.get("contour_interval", 10.0),
+            trial_data.get("contour_interval", 10.0), extent or None,
         )
         self._trial_rasters[group_name] = {
             "dem": dem_path,
             "stratum": stratum_path,
             "crs": crs_text(proj_dem.crs()),
         }
-        contours = load_stratum_contour_layers(raw_res, group_name)
+        contours = load_stratum_contour_layers(raw_res, group_name, trial_data.get("style"))
         self._no_boundary_note = (
             "" if contours["boundary_layer"].featureCount()
             else self._no_boundary_message(stratum_path, dem_path)
@@ -501,17 +519,17 @@ class ModelTabMixin:
         return layers, worst_misfit, checks
 
     def _register_trial_group(
-        self, group_name, model_name, trial_data, params, proj_dem, contours, point_layers, worst_misfit
+        self, group_name, model_name, trial_data, params, proj_dem, contours, point_layers, worst_misfit,
+        scratch=False,
     ):
-        """Save the layers, add the ``Trial_NN_`` group and keep the trial in its properties."""
-        saved = {
-            layer.name(): layer
-            for layer in persist_layers(
-                [contours["stratum_contours_layer"], contours["boundary_layer"], *point_layers],
-                outputs_dir(default_trials_dir()),
-                group_name,
-            )
-        }
+        """Save the layers (``scratch``: memory copies), add the ``Trial_NN_`` group and keep the trial in it."""
+        made = [contours["stratum_contours_layer"], contours["boundary_layer"], *point_layers]
+        kept = (
+            scratch_copies(made)
+            if scratch
+            else persist_layers(made, outputs_dir(default_trials_dir()), group_name)
+        )
+        saved = {layer.name(): layer for layer in kept}
         group = register_hypothesis_group(
             group_name,
             saved.pop(f"Stratum_Contours_{group_name}", None),
@@ -563,7 +581,7 @@ class ModelTabMixin:
             "mode": "planar",
             "contour_interval": interval,
             "params": {"x0": x0, "y0": y0, "z0": z0, "strike_deg": strike_deg, "dip_deg": dip_deg},
-            "style": dict(TRIAL_STYLE),
+            "style": self._trial_style(),
         }
 
     def _boundary_trial_data(self, model_name, interval):
@@ -579,7 +597,14 @@ class ModelTabMixin:
                 "suppress_outliers": self.bd_suppress.isChecked(),
                 "integration": self.bd_integration.currentData(),
             },
-            "style": dict(TRIAL_STYLE),
+            "style": self._trial_style(),
+        }
+
+    def _trial_style(self):
+        """The ``"style"`` of the next trial: the line colours of the detail settings."""
+        return {
+            "boundary_color": self.st_boundary_colour.color().name().upper(),
+            "contour_color": self.st_contour_colour.color().name().upper(),
         }
 
     def _trial_data_from_panel(self):
@@ -592,15 +617,30 @@ class ModelTabMixin:
             trial_data = self._boundary_trial_data(model_name, interval)
         self._add_latlon(trial_data)
         self._add_azimuth_correction(trial_data)
+        self._add_model_range(trial_data)
         trial_data["stratigraphy"] = self.stratigraphy_for_run()
         return trial_data
 
+    def _add_model_range(self, trial_data):
+        """Record the model range as ``[xmin, ymin, xmax, ymax]`` in the model CRS (none: whole DEM)."""
+        if self.st_range.extent is None:
+            return
+        rect, authid = self.st_range.extent
+        rect = QgsCoordinateTransform(
+            QgsCoordinateReferenceSystem(authid), self._require_model_crs(), QgsProject.instance()
+        ).transformBoundingBox(rect)
+        trial_data["extent"] = [rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum()]
+
     def _notify_trial_created(self, group_name):
         caution = self._no_boundary_note + self._show_run_warnings()
+        if self._use_scratch():  # only the panel's run announces a trial
+            done = f"仮説グループ「{group_name}」を作成しました。" + SCRATCH_NOTE
+        else:
+            done = f"仮説グループ「{group_name}」を作成・保存しました。" + self._unsaved_note()
         notify_user(
             self.iface,
             "GeolRouteMapper",
-            f"仮説グループ「{group_name}」を作成・保存しました。" + self._unsaved_note() + caution,
+            done + caution,
             level=Qgis.Warning if caution else Qgis.Success,
             duration=10 if caution else 5,
         )
@@ -730,6 +770,13 @@ class ModelTabMixin:
             self.st_radio_planar.setChecked(True)
         self.st_contour_interval.setValue(float(trial_data.get("contour_interval", 10.0)))
         self.st_declination.setValue(float(trial_data.get("declination_west_deg", 0.0)))
+        contour_colour, boundary_colour = trial_colours(trial_data)
+        self.st_contour_colour.setColor(QColor(contour_colour))
+        self.st_boundary_colour.setColor(QColor(boundary_colour))
+        extent = trial_data.get("extent")
+        self.st_range.set_extent(
+            (QgsRectangle(*extent), crs or crs_text(self._require_model_crs())) if extent else None
+        )
         if trial_data.get("mode") != "planar":
             self.st_radio_curved.setChecked(True)
             self._fill_table(_table_rows(p), QgsCoordinateReferenceSystem(crs))

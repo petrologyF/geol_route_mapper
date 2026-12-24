@@ -3,6 +3,7 @@
 
 import os
 from qgis.PyQt.QtWidgets import (
+    QCheckBox,
     QDockWidget,
     QFormLayout,
     QHBoxLayout,
@@ -135,6 +136,14 @@ class GeolRouteMapperDockWidget(
         QgsProject.instance().layersAdded.connect(self._exclude_own_points)
         dem_form = QFormLayout()
         dem_form.addRow("入力DEM:", self.dem_combo)
+        # Off: results are saved to files as before. On: memory layers, written to no file.
+        self.scratch_output = QCheckBox("一時スクラッチレイヤで作る", container)
+        self.scratch_output.setToolTip(
+            "ベースマップ・地層モデルのレイヤを、ファイルに保存しない一時レイヤで作ります。"
+            "試行・作図の記録（JSON）も保存しません。QGIS を閉じると消えます。"
+            "DEM などのラスタは一時フォルダに置きます。"
+        )
+        dem_form.addRow(self.scratch_output)
         layout.addLayout(dem_form)
         self.bm_dem_combo = self.st_dem_combo = self.ex_mb_dem_combo = self.dem_combo
         self.tabs = QTabWidget(container)

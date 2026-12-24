@@ -5,7 +5,7 @@ import os
 import tempfile
 
 from osgeo import gdal
-from qgis.core import QgsProject, QgsVectorFileWriter, QgsVectorLayer
+from qgis.core import QgsFeatureRequest, QgsProject, QgsVectorFileWriter, QgsVectorLayer
 from qgis.PyQt.QtXml import QDomDocument
 
 
@@ -109,3 +109,24 @@ def persist_layers(layers, folder, stem):
         copy.importNamedStyle(style)
         saved.append(copy)
     return saved
+
+
+def scratch_copies(layers):
+    """Memory (scratch) copies of the valid vector layers, written to no file.
+
+    Like ``persist_layers``: names, styles and custom properties are kept, and
+    ``None`` or invalid layers are left out. A filtered layer keeps only its features.
+    """
+    copies = []
+    for source in layers:
+        if source is None or not source.isValid():
+            continue
+        copy = source.materialize(QgsFeatureRequest())
+        copy.setName(source.name())
+        style = QDomDocument()
+        source.exportNamedStyle(style)
+        copy.importNamedStyle(style)
+        for key in source.customPropertyKeys():
+            copy.setCustomProperty(key, source.customProperty(key))
+        copies.append(copy)
+    return copies

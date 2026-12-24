@@ -26,6 +26,7 @@ from qgis.core import (
 from qgis.gui import QgsCheckableComboBox
 from qgis.PyQt import sip
 from ..core.basemap_generator import (
+    DEFAULT_CONTOUR_COLOUR,
     LABEL_MAIN,
     LABEL_INDEX,
     LABEL_NONE,
@@ -45,7 +46,7 @@ from ..core.utils import (
     log_error,
     notify_user,
 )
-from .common import _shrinkable
+from .common import SCRATCH_NOTE, _shrinkable, colour_button
 
 
 class BasemapTabMixin:
@@ -131,6 +132,13 @@ class BasemapTabMixin:
         self.bm_aux_interval.setSuffix(" m")
         self.bm_aux_enabled.toggled.connect(self.bm_aux_interval.setEnabled)
         param_form.addRow("補助曲線の間隔 (m):", self.bm_aux_interval)
+        self.bm_contour_colour = colour_button(
+            param_box,
+            DEFAULT_CONTOUR_COLOUR,
+            "等高線の色",
+            "等高線の色です。計曲線・主曲線・補助曲線はこの色のまま、太さと不透明度で描き分けます。",
+        )
+        param_form.addRow("等高線の色:", self.bm_contour_colour)
 
         self.bm_label_mode = QComboBox(param_box)
         self.bm_label_mode.addItem("計曲線のみ", LABEL_INDEX)
@@ -218,6 +226,10 @@ class BasemapTabMixin:
             return ""
         return "（プロジェクト未保存のため、結果はプラグインの保存フォルダに置きました）"
 
+    def _use_scratch(self, executed_by="ui"):
+        """True when the panel's box asks for scratch layers; the Python API always writes files."""
+        return executed_by == "ui" and self.scratch_output.isChecked()
+
     def _project_dir(self):
         """Start folder for export dialogs."""
         return os.path.dirname(QgsProject.instance().fileName())
@@ -230,6 +242,7 @@ class BasemapTabMixin:
             aux_interval=self.bm_aux_interval.value(),
             aux_enabled=self.bm_aux_enabled.isChecked(),
             label_mode=self.bm_label_mode.currentData(),
+            contour_colour=self.bm_contour_colour.color().name().upper(),
             fetch_roads=self.bm_fetch_roads.isChecked(),
             prefer_gsi=self.bm_road_source.currentData() == "gsi",
         )
@@ -252,6 +265,7 @@ class BasemapTabMixin:
         QApplication.setOverrideCursor(Qt.WaitCursor)
         try:
             options = self._basemap_options()
+            scratch = self._use_scratch()
             run = build_basemap(
                 dem,
                 options,
@@ -261,6 +275,7 @@ class BasemapTabMixin:
                 iface=self.iface,
                 folder=outputs_dir(default_trials_dir()),
                 extra_dems=self._extra_dems(),
+                scratch=scratch,
             )
             result = run.result
             self._add_basemap_dems(run)
@@ -270,7 +285,7 @@ class BasemapTabMixin:
                 "ベースマップを生成しました。"
                 + ("（道路なし）" if result.roads_missing else "")
                 + f"（{result.timing}）"
-                + self._unsaved_note(),
+                + (SCRATCH_NOTE if scratch else self._unsaved_note()),
                 level=Qgis.Success,
                 duration=10,
             )
