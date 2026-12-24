@@ -30,6 +30,7 @@ from qgis.core import (
     QgsCoordinateTransform,
     QgsPointXY,
     QgsProject,
+    QgsRectangle,
 )
 from ..core import trial_groups
 from ..core.azimuth import (
@@ -64,6 +65,7 @@ from ..core.trials import (
     save_trial_json,
 )
 from ..core.structure_modeler import (
+    clip_dem_to_extent,
     extract_stratum_contours_and_boundary,
     load_stratum_contour_layers,
     register_hypothesis_group,
@@ -361,8 +363,13 @@ class ModelTabMixin:
             level=Qgis.Warning if failed else Qgis.Success,
         )
 
-    def _compute_stratum(self, mode, params, dem_path, stratum_path, work_dir, group_name, interval):
-        """Build the stratum surface and its contours in a worker thread, with a progress bar."""
+    def _compute_stratum(
+        self, mode, params, dem_path, stratum_path, work_dir, group_name, interval, extent=None
+    ):
+        """Build the stratum surface and its contours in a worker thread, with a progress bar.
+
+        ``extent`` (``[xmin, ymin, xmax, ymax]`` in the DEM CRS) clips the lines; None keeps all.
+        """
         model = get_model(mode)
         model.validate(params)
         notes = {}
@@ -377,6 +384,7 @@ class ModelTabMixin:
                 output_dir=work_dir,
                 contour_interval=interval,
                 model_name=group_name,
+                extent=extent,
                 load_layers=False,
             )
             report(95, "レイヤを読み込んでいます…")
@@ -454,9 +462,12 @@ class ModelTabMixin:
         work_dir = tempfile.mkdtemp(prefix="geol_hyp_")
         stratum_path = os.path.join(work_dir, f"{safe_stem(group_name)}_stratum.tif")
         dem_path = proj_dem.source()
+        extent = trial_data.get("extent")  # the model range, already in the DEM CRS
+        if extent:
+            dem_path = clip_dem_to_extent(dem_path, extent, os.path.join(work_dir, "dem_clip.tif"))
         raw_res, notes = self._compute_stratum(
             trial_data["mode"], params, dem_path, stratum_path, work_dir, group_name,
-            trial_data.get("contour_interval", 10.0),
+            trial_data.get("contour_interval", 10.0), extent or None,
         )
         self._trial_rasters[group_name] = {
             "dem": dem_path,
@@ -592,8 +603,19 @@ class ModelTabMixin:
             trial_data = self._boundary_trial_data(model_name, interval)
         self._add_latlon(trial_data)
         self._add_azimuth_correction(trial_data)
+        self._add_model_range(trial_data)
         trial_data["stratigraphy"] = self.stratigraphy_for_run()
         return trial_data
+
+    def _add_model_range(self, trial_data):
+        """Record the model range as ``[xmin, ymin, xmax, ymax]`` in the model CRS (none: whole DEM)."""
+        if self.st_range.extent is None:
+            return
+        rect, authid = self.st_range.extent
+        rect = QgsCoordinateTransform(
+            QgsCoordinateReferenceSystem(authid), self._require_model_crs(), QgsProject.instance()
+        ).transformBoundingBox(rect)
+        trial_data["extent"] = [rect.xMinimum(), rect.yMinimum(), rect.xMaximum(), rect.yMaximum()]
 
     def _notify_trial_created(self, group_name):
         caution = self._no_boundary_note + self._show_run_warnings()
@@ -730,6 +752,10 @@ class ModelTabMixin:
             self.st_radio_planar.setChecked(True)
         self.st_contour_interval.setValue(float(trial_data.get("contour_interval", 10.0)))
         self.st_declination.setValue(float(trial_data.get("declination_west_deg", 0.0)))
+        extent = trial_data.get("extent")
+        self.st_range.set_extent(
+            (QgsRectangle(*extent), crs or crs_text(self._require_model_crs())) if extent else None
+        )
         if trial_data.get("mode") != "planar":
             self.st_radio_curved.setChecked(True)
             self._fill_table(_table_rows(p), QgsCoordinateReferenceSystem(crs))

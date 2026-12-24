@@ -142,10 +142,18 @@ class ModelLayoutMixin:
         self.cv_method_panel = self._build_curved_method_panel(box)
         column.addWidget(self.pl_method_panel)
         column.addWidget(self.cv_method_panel)
+        column.addWidget(self._build_model_range(box))
         column.addWidget(self._detail_box)
         self.st_radio_planar.toggled.connect(lambda checked: self._show_model_page(0 if checked else 1))
         self._show_model_page(1)
         return box
+
+    def _build_model_range(self, parent):
+        """Where the contours and boundaries are drawn; empty is the whole DEM."""
+        selector = self.st_range = self._make_range("モデル範囲", self.st_dem_combo, parent)
+        selector.setToolTip("地層等高線・境界線を作図する範囲です。絞ると速くなります。")
+        selector.add_action("ベースマップと同じ", lambda: self._use_basemap_extent(selector))
+        return selector
 
     def _build_curved_method_panel(self, parent):
         panel = QWidget(parent)

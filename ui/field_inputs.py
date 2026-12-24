@@ -160,7 +160,8 @@ class FieldInputMixin:
                 widget.setValue(value)
 
     def _selectors(self):
-        return self.bm_range, self.ex_range
+        # New ranges go last: a project saved with fewer ranges leaves them empty.
+        return self.bm_range, self.ex_range, self.st_range
 
     def _range_state(self):
         return [
