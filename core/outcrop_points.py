@@ -486,11 +486,18 @@ def publish_azimuth_correction(correction_deg):
 
     A layer of readings and the marks of every trial turn their symbols by this value, so
     they all follow the declination in Tab 2 and lie on top of each other.
+
+    The value follows from the Tab 2 inputs and is worked out again whenever a project is
+    read, so storing it does not mark the project as modified (QGIS would otherwise ask to
+    save a new, empty project as soon as the plugin starts).
     """
     from qgis.core import QgsExpressionContextUtils, QgsProject, QgsVectorLayer
 
     project = QgsProject.instance()
+    was_modified = project.isDirty()
     QgsExpressionContextUtils.setProjectVariable(project, CORRECTION_VARIABLE, float(correction_deg))
+    if not was_modified:
+        project.setDirty(False)
     for layer in project.mapLayers().values():  # a changed variable does not redraw by itself
         if isinstance(layer, QgsVectorLayer) and layer.name().startswith(TRIAL_MARK_PREFIXES):
             layer.triggerRepaint()
