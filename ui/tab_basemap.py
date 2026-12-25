@@ -72,8 +72,8 @@ class BasemapTabMixin:
         _shrinkable(self.bm_extra_dems)
         src_form.addRow("つなげる DEM:", self.bm_extra_dems)
         self._refresh_extra_dems()
-        QgsProject.instance().layersAdded.connect(self._refresh_extra_dems)
-        QgsProject.instance().layersRemoved.connect(self._refresh_extra_dems)
+        self._listen_to_project(QgsProject.instance().layersAdded, self._refresh_extra_dems)
+        self._listen_to_project(QgsProject.instance().layersRemoved, self._refresh_extra_dems)
         self.bm_dem_combo.layerChanged.connect(self._refresh_extra_dems)
 
         self.bm_fill_nodata = QCheckBox("DEM の空白（NoData）を補間して埋める", src_box)

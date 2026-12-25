@@ -89,6 +89,7 @@ class GeolRouteMapperDockWidget(
         self._syncing_strike = False
         self._painted = set()  # trials recoloured for comparison
         self._import_fields = {}  # field names used by the last point import
+        self._project_connections = []  # (signal, slot) pairs undone by disconnect_project
 
         self._build_ui()
         self._setup_field_inputs()
@@ -96,17 +97,37 @@ class GeolRouteMapperDockWidget(
         self.sync_hypothesis_groups()
         self._refresh_export_list()
 
+    def _listen_to_project(self, signal, slot):
+        """Connect ``slot`` to a signal of the project or its layer tree; undone by ``disconnect_project``."""
+        signal.connect(slot)
+        self._project_connections.append((signal, slot))
+
+    def disconnect_project(self):
+        """Stop listening to the project (called by the plugin's ``unload``).
+
+        When QGIS quits it unloads the plugin and only then destroys the project. The dock
+        is still alive at that point (``deleteLater`` needs the event loop, which has
+        stopped), so a slot left connected would run on the project being destroyed and
+        crash QGIS.
+        """
+        connections, self._project_connections = self._project_connections, []
+        for signal, slot in connections:
+            try:
+                signal.disconnect(slot)
+            except (TypeError, RuntimeError):  # already gone
+                pass
+
     def _connect_layer_tree_sync(self):
         root = QgsProject.instance().layerTreeRoot()
-        root.removedChildren.connect(self._on_layer_tree_changed)
-        root.addedChildren.connect(self._on_layer_tree_changed)
+        self._listen_to_project(root.removedChildren, self._on_layer_tree_changed)
+        self._listen_to_project(root.addedChildren, self._on_layer_tree_changed)
         # Layers of an opened project are not resolved while the tree is read, so the
         # output list is also rebuilt once the project (or any layer) is really there.
         project = QgsProject.instance()
-        project.readProject.connect(self._on_layer_tree_changed)
-        project.layersAdded.connect(self._on_layer_tree_changed)
-        project.layersRemoved.connect(self._on_layer_tree_changed)
-        project.cleared.connect(self._on_layer_tree_changed)
+        self._listen_to_project(project.readProject, self._on_layer_tree_changed)
+        self._listen_to_project(project.layersAdded, self._on_layer_tree_changed)
+        self._listen_to_project(project.layersRemoved, self._on_layer_tree_changed)
+        self._listen_to_project(project.cleared, self._on_layer_tree_changed)
 
     def hideEvent(self, event):
         """Stop drawing a range when the panel is closed (not when QGIS is minimised)."""
@@ -131,8 +152,8 @@ class GeolRouteMapperDockWidget(
         self.dem_combo.setFilters(QgsMapLayerProxyModel.RasterLayer)
         self.dem_combo.setToolTip("標高の DEM を選びます。陰影起伏や画像は候補に出ません。")
         self._exclude_non_dems()
-        QgsProject.instance().layersAdded.connect(self._exclude_non_dems)
-        QgsProject.instance().layersAdded.connect(self._exclude_own_points)
+        self._listen_to_project(QgsProject.instance().layersAdded, self._exclude_non_dems)
+        self._listen_to_project(QgsProject.instance().layersAdded, self._exclude_own_points)
         dem_form = QFormLayout()
         dem_form.addRow("入力DEM:", self.dem_combo)
         layout.addLayout(dem_form)

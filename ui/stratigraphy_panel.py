@@ -116,8 +116,8 @@ class StratigraphyPanelMixin:
         self._strat_busy = False
         self._strat_ready = True
         project = QgsProject.instance()
-        project.readProject.connect(self._load_stratigraphy_from_project)
-        project.cleared.connect(self._load_stratigraphy_from_project)
+        self._listen_to_project(project.readProject, self._load_stratigraphy_from_project)
+        self._listen_to_project(project.cleared, self._load_stratigraphy_from_project)
         self._refresh_stratigraphy()
         return box
 

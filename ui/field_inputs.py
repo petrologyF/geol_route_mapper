@@ -76,9 +76,9 @@ class FieldInputMixin:
         self._restoring = False
         self._applying_notation = False
         project = QgsProject.instance()
-        project.writeProject.connect(self._save_inputs)
-        project.readProject.connect(self._on_project_read)
-        project.cleared.connect(self._reset_inputs)
+        self._listen_to_project(project.writeProject, self._save_inputs)
+        self._listen_to_project(project.readProject, self._on_project_read)
+        self._listen_to_project(project.cleared, self._reset_inputs)
         self._defaults = self._widget_values(SAVED_WIDGETS + RESET_WIDGETS)
         for name in SAVED_WIDGETS:
             widget = getattr(self, name)
@@ -100,9 +100,9 @@ class FieldInputMixin:
             signal.connect(self._on_input_edited)
         self.dem_combo.layerChanged.connect(self._update_run_status)
         self.dem_combo.layerChanged.connect(self._publish_correction)
-        QgsProject.instance().readProject.connect(self._publish_correction)
+        self._listen_to_project(project.readProject, self._publish_correction)
         self.visibilityChanged.connect(self._refresh_markers)
-        QgsProject.instance().fileNameChanged.connect(self._update_unsaved_warning)
+        self._listen_to_project(project.fileNameChanged, self._update_unsaved_warning)
         self._restore_inputs()
         self._update_unsaved_warning()
         self._update_run_status()

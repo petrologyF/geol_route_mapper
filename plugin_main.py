@@ -79,9 +79,10 @@ class GeolRouteMapperPlugin:
         try:
             self._restore_map_tips()
             if self.dock_widget is not None:
+                # First, so that nothing of the dock runs when QGIS destroys the project.
+                self.dock_widget.disconnect_project()
                 self.dock_widget._end_pick()
                 self.dock_widget._finish_rect_pick()
-                self.dock_widget._clear_markers()
                 self.dock_widget._remove_range_frames()
                 self.iface.removeDockWidget(self.dock_widget)
                 self.dock_widget.deleteLater()
