@@ -176,6 +176,7 @@ OPERATIONS = {
             "contour_interval": _arg("float", 10.0, "主曲線の間隔", unit="m", allowed="1..500"),
             "aux_interval": _arg("float | 0 | None", None, "補助曲線の間隔。0 で作らない。None はパネルの値", unit="m", allowed="0.5..100、主曲線より小さい"),
             "label_mode": _arg("str | None", None, "標高ラベル", allowed=list(LABEL_MODES)),
+            "detailed_contours": _arg("bool | None", None, "等高線を高精度で描画する（頂点を間引かない）。None はパネルの値"),
             "fetch_roads": _arg("bool | None", None, "道路を取得する"),
             "road_source": _arg("str | None", None, "道路の取得元（失敗時はもう一方）", allowed=["gsi", "osm"]),
             "fallback_road_path": _arg("str | None", None, "取得に失敗したときに使う道路ファイル"),
@@ -678,6 +679,7 @@ class GeolRouteMapperAPI:
         fill_nodata=False,
         fill_distance=None,
         extra_dems=None,
+        detailed_contours=None,
     ):
         dock = self._dock()
         if on_road_error not in ROAD_ERROR_MODES:
@@ -700,6 +702,8 @@ class GeolRouteMapperAPI:
             dock.bm_label_mode.setCurrentIndex(dock.bm_label_mode.findData(label_mode))
         if fetch_roads is not None:
             dock.bm_fetch_roads.setChecked(bool(fetch_roads))
+        if detailed_contours is not None:
+            dock.bm_detailed_contours.setChecked(bool(detailed_contours))
         if road_source is not None:
             dock.bm_road_source.setCurrentIndex(dock.bm_road_source.findData(road_source))
         target = self._to_extent(extent, crs, layer.crs().authid())

@@ -256,6 +256,7 @@ def generate_contours(
     field_name="ELEV",
     label_mode=LABEL_INDEX,
     aux_interval=None,
+    detailed=False,
 ):
     """Generate contour layers from a DEM into a physical GeoPackage with the GDAL contour API.
 
@@ -270,6 +271,8 @@ def generate_contours(
         field_name (str): Attribute field name for elevation.
         label_mode (str): Elevation label mode.
         aux_interval (float, optional): Auxiliary contour interval, or None for none.
+        detailed (bool): Keep every vertex of the contour run (no thinning): finer
+            lines, slower to draw.
 
     Returns:
         list[QgsVectorLayer]: Styled layers, index contours first (the top of the tree).
@@ -286,8 +289,8 @@ def generate_contours(
         tmp_dir = tempfile.mkdtemp(prefix="geol_contours_")
         out_target = os.path.join(tmp_dir, f"contours_{base:g}m.gpkg")
 
-    # Half a pixel, and never more than 1 m.
-    tolerance = min(0.5 * dem_layer.rasterUnitsPerPixelX(), 1.0)
+    # Half a pixel, and never more than 1 m; none for detailed lines.
+    tolerance = 0.0 if detailed else min(0.5 * dem_layer.rasterUnitsPerPixelX(), 1.0)
     out = _run_contour(dem_layer.source(), base, field_name, out_target, tolerance)
     layers = []
     for role, step, expression in contour_classes(interval, index_interval, aux_interval, field_name):
@@ -368,6 +371,7 @@ class BasemapOptions:
     contour_interval: float = 10.0  # main contours
     aux_interval: float = 1.0
     aux_enabled: bool = True
+    detailed_contours: bool = False  # keep every vertex (no thinning)
     label_mode: str = LABEL_INDEX
     fetch_roads: bool = True
     prefer_gsi: bool = True
@@ -420,6 +424,7 @@ def generate_basemap(proj_dem, options, folder, iface=None, road_picker=None):
         index_interval=options.index_interval,
         label_mode=options.label_mode,
         aux_interval=options.aux_interval if options.aux_enabled else None,
+        detailed=options.detailed_contours,
     )
     clock.lap("等高線")
     roads = None

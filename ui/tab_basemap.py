@@ -132,6 +132,13 @@ class BasemapTabMixin:
         self.bm_aux_enabled.toggled.connect(self.bm_aux_interval.setEnabled)
         param_form.addRow("補助曲線の間隔 (m):", self.bm_aux_interval)
 
+        self.bm_detailed_contours = QCheckBox("等高線を高精度で描画", param_box)
+        self.bm_detailed_contours.setChecked(False)
+        self.bm_detailed_contours.setToolTip(
+            "線の頂点を間引かずに描きます。細かい曲がりまで残りますが、描画は遅くなります。"
+        )
+        param_form.addRow(self.bm_detailed_contours)
+
         self.bm_label_mode = QComboBox(param_box)
         self.bm_label_mode.addItem("計曲線のみ", LABEL_INDEX)
         self.bm_label_mode.addItem("主曲線以上", LABEL_MAIN)
@@ -229,6 +236,7 @@ class BasemapTabMixin:
             contour_interval=self.bm_contour_interval.value(),
             aux_interval=self.bm_aux_interval.value(),
             aux_enabled=self.bm_aux_enabled.isChecked(),
+            detailed_contours=self.bm_detailed_contours.isChecked(),
             label_mode=self.bm_label_mode.currentData(),
             fetch_roads=self.bm_fetch_roads.isChecked(),
             prefer_gsi=self.bm_road_source.currentData() == "gsi",

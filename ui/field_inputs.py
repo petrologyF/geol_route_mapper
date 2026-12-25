@@ -43,6 +43,7 @@ SAVED_WIDGETS = (
     "bm_index_interval",
     "bm_aux_enabled",
     "bm_aux_interval",
+    "bm_detailed_contours",
     "bm_label_mode",
     "bm_fetch_roads",
 )
