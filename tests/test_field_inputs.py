@@ -94,5 +94,26 @@ class TestFieldInputs(unittest.TestCase):
         self.assertIn("偏角: 西 7.5", dock.st_status.text())
 
 
+    def test_a_project_from_another_version_still_opens(self):
+        """Widget names this version does not know are skipped, not fatal."""
+        import json
+
+        from geol_route_mapper.ui.field_inputs import KEY, SCOPE
+
+        project = QgsProject.instance()
+        dock = GeolRouteMapperDockWidget(MagicMock())
+        self.addCleanup(sip.delete, dock)
+        dock.st_declination.setValue(7.5)
+        state = dock._input_state()
+        state["widgets"]["widget_of_another_version"] = True
+        state["widgets"]["another_unknown_widget"] = "#ff0000"
+        project.writeEntry(SCOPE, KEY, json.dumps(state))
+        dock.st_declination.setValue(0.0)
+
+        dock._restore_inputs()
+
+        self.assertEqual(dock.st_declination.value(), 7.5)
+        self.assertFalse(hasattr(dock, "widget_of_another_version"))
+
 if __name__ == "__main__":
     unittest.main()

@@ -146,7 +146,10 @@ class FieldInputMixin:
 
     def _set_widget_values(self, values):
         for name, value in values.items():
-            widget = getattr(self, name)
+            # A project saved by another version may name widgets this one lacks.
+            widget = getattr(self, name, None)
+            if widget is None:
+                continue
             if isinstance(widget, QComboBox):
                 if widget.isEditable():
                     widget.setCurrentText(value)
