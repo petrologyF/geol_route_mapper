@@ -26,6 +26,7 @@ from qgis.core import (
 from qgis.gui import QgsCheckableComboBox
 from qgis.PyQt import sip
 from ..core.basemap_generator import (
+    DEFAULT_CONTOUR_COLOUR,
     LABEL_MAIN,
     LABEL_INDEX,
     LABEL_NONE,
@@ -45,7 +46,7 @@ from ..core.utils import (
     log_error,
     notify_user,
 )
-from .common import _shrinkable
+from .common import _shrinkable, colour_button
 
 
 class BasemapTabMixin:
@@ -131,6 +132,13 @@ class BasemapTabMixin:
         self.bm_aux_interval.setSuffix(" m")
         self.bm_aux_enabled.toggled.connect(self.bm_aux_interval.setEnabled)
         param_form.addRow("補助曲線の間隔 (m):", self.bm_aux_interval)
+        self.bm_contour_colour = colour_button(
+            param_box,
+            DEFAULT_CONTOUR_COLOUR,
+            "等高線の色",
+            "等高線の色です。計曲線・主曲線・補助曲線はこの色のまま、太さと不透明度で描き分けます。",
+        )
+        param_form.addRow("等高線の色:", self.bm_contour_colour)
 
         self.bm_detailed_contours = QCheckBox("等高線を高精度で描画", param_box)
         self.bm_detailed_contours.setChecked(False)
@@ -238,6 +246,7 @@ class BasemapTabMixin:
             aux_enabled=self.bm_aux_enabled.isChecked(),
             detailed_contours=self.bm_detailed_contours.isChecked(),
             label_mode=self.bm_label_mode.currentData(),
+            contour_colour=self.bm_contour_colour.color().name().upper(),
             fetch_roads=self.bm_fetch_roads.isChecked(),
             prefer_gsi=self.bm_road_source.currentData() == "gsi",
         )

@@ -27,7 +27,7 @@ from . import trial_groups
 from .interpolation import check_no_duplicates, outcrops_xy
 from .dem import with_exact_range
 from .persistence import safe_stem
-from .trial_style import style_boundary, style_stratum_contours
+from .trial_style import style_boundary, style_stratum_contours, trial_colours
 from .utils import log_error, log_info
 
 
@@ -352,8 +352,12 @@ def extract_stratum_contours_and_boundary(
     return result
 
 
-def load_stratum_contour_layers(result, model_name="hypothesis"):
-    """Load and style stratum contour and boundary vector layers on the main thread."""
+def load_stratum_contour_layers(result, model_name="hypothesis", style=None):
+    """Load and style stratum contour and boundary vector layers on the main thread.
+
+    ``style`` is a trial's ``"style"`` entry (its line colours); None keeps the defaults.
+    """
+    contour_colour, boundary_colour = trial_colours({"style": style})
     sc_layer = QgsVectorLayer(
         result["stratum_contours_path"], f"Stratum_Contours_{model_name}", "ogr"
     )
@@ -362,11 +366,11 @@ def load_stratum_contour_layers(result, model_name="hypothesis"):
     )
 
     if sc_layer.isValid():
-        style_stratum_contours(sc_layer)
+        style_stratum_contours(sc_layer, contour_colour)
         sc_layer.triggerRepaint()
 
     if bd_layer.isValid():
-        style_boundary(bd_layer)
+        style_boundary(bd_layer, boundary_colour)
         bd_layer.triggerRepaint()
 
     return {

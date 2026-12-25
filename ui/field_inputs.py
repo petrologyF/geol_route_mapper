@@ -5,7 +5,7 @@ import json
 
 from qgis.core import QgsCoordinateTransform, QgsPointXY, QgsProject, QgsRectangle
 from qgis.PyQt.QtCore import QEvent
-from qgis.PyQt.QtGui import QKeySequence
+from qgis.PyQt.QtGui import QColor, QKeySequence
 from qgis.PyQt.QtWidgets import (
     QApplication,
     QComboBox,
@@ -16,7 +16,7 @@ from qgis.PyQt.QtWidgets import (
     QTableWidgetItem,
     QVBoxLayout,
 )
-from qgis.gui import QgsCollapsibleGroupBox
+from qgis.gui import QgsCollapsibleGroupBox, QgsColorButton
 
 from ..core import map_layers
 from ..core.attitude import (
@@ -45,7 +45,10 @@ SAVED_WIDGETS = (
     "bm_aux_interval",
     "bm_detailed_contours",
     "bm_label_mode",
+    "bm_contour_colour",
     "bm_fetch_roads",
+    "st_contour_colour",
+    "st_boundary_colour",
 )
 # Saved elsewhere in the state; listed so that a new project starts clean.
 RESET_WIDGETS = (
@@ -83,7 +86,7 @@ class FieldInputMixin:
         self._defaults = self._widget_values(SAVED_WIDGETS + RESET_WIDGETS)
         for name in SAVED_WIDGETS:
             widget = getattr(self, name)
-            signal = getattr(widget, "toggled", None) or getattr(
+            signal = getattr(widget, "colorChanged", None) or getattr(widget, "toggled", None) or getattr(
                 widget, "valueChanged", None
             ) or widget.currentIndexChanged
             signal.connect(self._on_input_edited)
@@ -137,7 +140,9 @@ class FieldInputMixin:
         values = {}
         for name in names:
             widget = getattr(self, name)
-            if isinstance(widget, QComboBox):
+            if isinstance(widget, QgsColorButton):
+                values[name] = widget.color().name().upper()
+            elif isinstance(widget, QComboBox):
                 values[name] = widget.currentText() if widget.isEditable() else widget.currentIndex()
             elif hasattr(widget, "isChecked"):
                 values[name] = widget.isChecked()
@@ -158,6 +163,8 @@ class FieldInputMixin:
                     widget.setCurrentIndex(value)
             elif name == "st_radio_planar":
                 (self.st_radio_planar if value else self.st_radio_curved).setChecked(True)
+            elif isinstance(widget, QgsColorButton):
+                widget.setColor(QColor(value))
             elif hasattr(widget, "isChecked"):
                 widget.setChecked(value)
             else:

@@ -24,6 +24,7 @@ from qgis.core import (
 from ..core import trial_groups
 from ..core.azimuth import azimuth_correction, corrected_params
 from ..core.outcrop_points import trial_outcrops
+from ..core.trial_style import trial_colours
 from ..core.utils import log_error, notify_user
 from .outcrop_table import COL_X
 
@@ -175,10 +176,12 @@ class ExtraToolsMixin:
             self.iface.layerTreeView().refreshLayerSymbology(layer.id())
 
     def _restore_boundary_colors(self):
+        """Give each compared trial its own boundary colour back."""
         for name in list(self._painted):
             group = self._trial_group(name)
             if group is not None:
-                self._paint_boundary(group, COMPARE_COLORS[0])
+                stored = str(group.customProperty(TRIAL_KEY, "") or "")
+                self._paint_boundary(group, trial_colours(json.loads(stored) if stored else {})[1])
         self._painted = set()
 
     def _on_compare_hypotheses(self):

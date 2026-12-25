@@ -22,7 +22,8 @@ from qgis.PyQt.QtWidgets import (
 )
 from qgis.gui import QgsCollapsibleGroupBox
 
-from .common import COORD_LATLON, COORD_PROJECTED, _shrinkable
+from ..core.trial_style import BOUNDARY_COLOUR, CONTOUR_COLOUR
+from .common import COORD_LATLON, COORD_PROJECTED, _shrinkable, colour_button
 from .outcrop_table import COL_ENABLED, COL_LABEL
 from .theme import mark_hint
 
@@ -178,6 +179,11 @@ class ModelLayoutMixin:
         self.st_coord_label.setWordWrap(True)
         form.addRow(self.st_coord_label)
         form.addRow("地層等高線間隔:", self._build_interval_row(box))
+        tip = "次に作る試行の色です。試行の JSON に保存し、再描画でも使います。"
+        self.st_contour_colour = colour_button(box, CONTOUR_COLOUR, "地層等高線の色", tip)
+        form.addRow("地層等高線の色:", self.st_contour_colour)
+        self.st_boundary_colour = colour_button(box, BOUNDARY_COLOUR, "地質境界線の色", tip)
+        form.addRow("地質境界線の色:", self.st_boundary_colour)
         self.st_declination.valueChanged.connect(self._update_detail_title)
         self.st_contour_interval.valueChanged.connect(self._update_detail_title)
         self._update_detail_title()

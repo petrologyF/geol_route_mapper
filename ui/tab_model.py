@@ -6,6 +6,7 @@ import os
 import shutil
 import tempfile
 from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtGui import QColor
 from qgis.PyQt.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -57,6 +58,7 @@ from ..core.persistence import (
 from ..core.models import get_model
 from ..core.stratigraphy import unit_colour_map
 from ..core.trial_crs import reproject_trial
+from ..core.trial_style import trial_colours
 from ..core.trials import (
     default_trials_dir,
     load_trial_json,
@@ -91,8 +93,6 @@ from .common import (
     _value_range,
     _table_rows,
 )
-
-TRIAL_STYLE = {"boundary_color": "#D32F2F", "contour_color": "#7B1FA2"}
 
 
 class ModelTabMixin:
@@ -463,7 +463,7 @@ class ModelTabMixin:
             "stratum": stratum_path,
             "crs": crs_text(proj_dem.crs()),
         }
-        contours = load_stratum_contour_layers(raw_res, group_name)
+        contours = load_stratum_contour_layers(raw_res, group_name, trial_data.get("style"))
         self._no_boundary_note = (
             "" if contours["boundary_layer"].featureCount()
             else self._no_boundary_message(stratum_path, dem_path)
@@ -563,7 +563,7 @@ class ModelTabMixin:
             "mode": "planar",
             "contour_interval": interval,
             "params": {"x0": x0, "y0": y0, "z0": z0, "strike_deg": strike_deg, "dip_deg": dip_deg},
-            "style": dict(TRIAL_STYLE),
+            "style": self._trial_style(),
         }
 
     def _boundary_trial_data(self, model_name, interval):
@@ -579,7 +579,14 @@ class ModelTabMixin:
                 "suppress_outliers": self.bd_suppress.isChecked(),
                 "integration": self.bd_integration.currentData(),
             },
-            "style": dict(TRIAL_STYLE),
+            "style": self._trial_style(),
+        }
+
+    def _trial_style(self):
+        """The ``"style"`` of the next trial: the line colours of the detail settings."""
+        return {
+            "boundary_color": self.st_boundary_colour.color().name().upper(),
+            "contour_color": self.st_contour_colour.color().name().upper(),
         }
 
     def _trial_data_from_panel(self):
@@ -730,6 +737,9 @@ class ModelTabMixin:
             self.st_radio_planar.setChecked(True)
         self.st_contour_interval.setValue(float(trial_data.get("contour_interval", 10.0)))
         self.st_declination.setValue(float(trial_data.get("declination_west_deg", 0.0)))
+        contour_colour, boundary_colour = trial_colours(trial_data)
+        self.st_contour_colour.setColor(QColor(contour_colour))
+        self.st_boundary_colour.setColor(QColor(boundary_colour))
         if trial_data.get("mode") != "planar":
             self.st_radio_curved.setChecked(True)
             self._fill_table(_table_rows(p), QgsCoordinateReferenceSystem(crs))

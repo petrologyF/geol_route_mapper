@@ -61,6 +61,19 @@ ROLE_STYLES = {
     ROLE_MAIN: (MAIN_COLOUR, MAIN_WIDTH),
     ROLE_AUX: (AUX_COLOUR, AUX_WIDTH),
 }
+# One colour can be chosen for all contours. Every class keeps that colour and
+# differs by width and opacity; on white the default colour looks like the greys above.
+DEFAULT_CONTOUR_COLOUR = INDEX_COLOUR
+ROLE_OPACITY = {ROLE_INDEX: 1.0, ROLE_MAIN: 102 / 153, ROLE_AUX: 82 / 153}
+
+
+def contour_styles(colour=None):
+    """``{role: ("#RRGGBB", opacity)}``; None (or the default colour unchanged) keeps the greys."""
+    base = QColor(str(colour or ""))
+    if not base.isValid() or base.name().upper() == DEFAULT_CONTOUR_COLOUR:
+        return {role: (style[0].upper(), 1.0) for role, style in ROLE_STYLES.items()}
+    name = base.name().upper()
+    return {role: (name, ROLE_OPACITY[role]) for role in ROLE_STYLES}
 
 
 LABEL_NONE = "none"
@@ -136,12 +149,17 @@ def apply_contour_labels(
     contour_layer.triggerRepaint()
 
 
-def style_contour_layer(contour_layer, role=ROLE_INDEX, field_name="ELEV", label_mode=LABEL_INDEX):
-    """Give a layer holding one class of contour its line, labels and role mark."""
-    colour, width = ROLE_STYLES[role]
+def style_contour_layer(contour_layer, role=ROLE_INDEX, field_name="ELEV", label_mode=LABEL_INDEX, colour=None):
+    """Give a layer holding one class of contour its line, labels and role mark.
+
+    ``colour`` is the chosen contour colour (see ``contour_styles``); None keeps the greys.
+    """
+    width = ROLE_STYLES[role][1]
+    colour, opacity = contour_styles(colour)[role]
     symbol = QgsLineSymbol.createSimple(
         {"color": colour, "width": f"{width:.2f}", "line_style": "solid"}
     )
+    symbol.setOpacity(opacity)
     contour_layer.setRenderer(QgsSingleSymbolRenderer(symbol))
     contour_layer.setCustomProperty(ROLE_PROPERTY, role)
     apply_contour_labels(contour_layer, field_name=field_name, mode=label_mode, role=role)
@@ -257,6 +275,7 @@ def generate_contours(
     label_mode=LABEL_INDEX,
     aux_interval=None,
     detailed=False,
+    colour=None,
 ):
     """Generate contour layers from a DEM into a physical GeoPackage with the GDAL contour API.
 
@@ -273,6 +292,7 @@ def generate_contours(
         aux_interval (float, optional): Auxiliary contour interval, or None for none.
         detailed (bool): Keep every vertex of the contour run (no thinning): finer
             lines, slower to draw.
+        colour (str, optional): Chosen contour colour; None keeps the greys.
 
     Returns:
         list[QgsVectorLayer]: Styled layers, index contours first (the top of the tree).
@@ -298,7 +318,7 @@ def generate_contours(
         layer = QgsVectorLayer(out, name, "ogr")
         if not layer.isValid() or not layer.setSubsetString(expression):
             raise RuntimeError(f"Failed to load generated contour layer from {out}")
-        style_contour_layer(layer, role, field_name=field_name, label_mode=label_mode)
+        style_contour_layer(layer, role, field_name=field_name, label_mode=label_mode, colour=colour)
         layers.append(layer)
     return layers
 
@@ -373,6 +393,7 @@ class BasemapOptions:
     aux_enabled: bool = True
     detailed_contours: bool = False  # keep every vertex (no thinning)
     label_mode: str = LABEL_INDEX
+    contour_colour: str = DEFAULT_CONTOUR_COLOUR
     fetch_roads: bool = True
     prefer_gsi: bool = True
 
@@ -425,6 +446,7 @@ def generate_basemap(proj_dem, options, folder, iface=None, road_picker=None):
         label_mode=options.label_mode,
         aux_interval=options.aux_interval if options.aux_enabled else None,
         detailed=options.detailed_contours,
+        colour=options.contour_colour,
     )
     clock.lap("等高線")
     roads = None
