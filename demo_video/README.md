@@ -10,3 +10,9 @@ Silent tutorial video of GeolRouteMapper (1920x1080, 30 fps, about 59 s), built 
 npm ci
 npx remotion render GrmDemo out/grm_demo.mp4 --codec=h264 --crf=25 --pixel-format=yuv420p --image-format=png --x264-preset=veryslow --muted
 ```
+
+`grm_demo.gif` is shown in the top-level READMEs. Rebuild it after rendering:
+
+```
+ffmpeg -i out/grm_demo.mp4 -vf "fps=8,scale=960:-1:flags=lanczos,split[a][b];[a]palettegen=stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle" -loop 0 grm_demo.gif
+```
