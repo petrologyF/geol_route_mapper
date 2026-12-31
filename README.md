@@ -4,6 +4,10 @@
 
 [日本語版 README (README.ja.md)](README.ja.md)
 
+![Demo: basemap, outcrop input, boundary drawing and print layout in QGIS](demo_video/grm_demo.gif)
+
+About one minute, silent, Japanese captions. The background map is GSI tiles (Geospatial Information Authority of Japan); the geology is synthetic.
+
 The plugin has three tabs: `1. ベースマップ`, `2. 地層モデル`, `3. 出力`.
 
 ## Network access and privacy
