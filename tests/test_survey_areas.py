@@ -417,7 +417,8 @@ class TestAreaDeleteAndProject(_AreaCase):
         dock = self.dock
         dock.add_area("north", (RECT, "EPSG:6676"), shared=False)
         dock.ex_range.set_extent((OTHER, "EPSG:6676"), choice="地図で指定")
-        self.assertEqual(dock._input_state()["range_choices"], ["area", "map"])
+        # basemap, output and the model range, which shows its default
+        self.assertEqual(dock._input_state()["range_choices"], ["area", "map", "area"])
 
     def test_a_project_that_saved_the_item_texts_still_opens(self):
         """Projects of the first version of the list saved the texts of the items."""

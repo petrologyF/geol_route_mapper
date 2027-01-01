@@ -221,7 +221,7 @@ class TestRangeChoice(unittest.TestCase):
 
     def test_every_item_has_a_fixed_key(self):
         _, dock = self._dock()
-        for box, last in ((dock.bm_range, []), (dock.ex_range, ["basemap"])):
+        for box, last in ((dock.bm_range, []), (dock.ex_range, ["basemap"]), (dock.st_range, ["basemap"])):
             keys = [box.choice.itemData(i) for i in range(box.choice.count())]
             self.assertEqual(keys, ["area", "map", "canvas", "whole"] + last)
         choose(dock.ex_range, "全体")
