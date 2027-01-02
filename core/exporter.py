@@ -324,7 +324,8 @@ def export_to_mbtiles(
         min_zoom (int): Minimum zoom level (default 12).
         max_zoom (int): Maximum zoom level (default 20).
         dpi (int): Tile rendering DPI (default 96).
-        layers (list, optional): Layers to draw; ``None`` means the visible ones.
+        layers (list, optional): Layers to draw; ``None`` means the visible ones
+            (a shown "Target range" guide is left out).
 
     Returns:
         str: Path to the generated MBTiles file.
@@ -332,6 +333,7 @@ def export_to_mbtiles(
     if layers is not None and not layers:
         raise ValueError("MBTiles に描くレイヤが 1 つも指定されていません。")
     min_zoom, max_zoom = check_zoom_range(min_zoom, max_zoom)
+    layers = layer_select.without_guides(QgsProject.instance(), layers)
     os.makedirs(os.path.dirname(os.path.abspath(output_mbtiles)), exist_ok=True)
     alg_mbtiles = resolve_algorithm_id(
         ["native:tilesxyzmbtiles", "qgis:tilesxyzmbtiles"]

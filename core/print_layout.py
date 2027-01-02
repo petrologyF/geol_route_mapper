@@ -254,7 +254,8 @@ def create_print_layout(
         name (str, optional): Layout name (default ``Print_A4_P_5000``); ``_02``, ``_03`` ... is added if it exists.
         layers (list, optional): Layers every map item draws, fixed in the layout
             (front first, like the layer tree). ``None`` follows the visible
-            layers; an empty list is an error.
+            layers (a shown "Target range" guide is left out by fixing the
+            others); an empty list is an error.
         overlap_ratio (float): Share of the page shared with its neighbour, 0 to 0.25.
         declination_west_deg (float): Magnetic declination (west positive) for the
             north mark of every page.
@@ -275,6 +276,7 @@ def create_print_layout(
     if not crs.isValid() or crs.isGeographic():
         raise ValueError("印刷レイアウトには、メートル単位の投影座標系が必要です。")
     layers = print_contour_layers(project, layers, bool(fine_contours))
+    layers = layer_select.without_guides(project, layers)
     panel = map_legend.panel_width(project, layers, title or subtitle, legend)
     with_legend = map_legend.has_geology(project, layers) if legend is None else bool(legend)
     entries = map_legend.legend_entries(project, layers) if with_legend else None

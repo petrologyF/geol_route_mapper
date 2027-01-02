@@ -122,6 +122,21 @@ def only_these_visible(project, layers):
             node.setItemVisibilityChecked(state)
 
 
+def without_guides(project, layers):
+    """``layers``; for None (follow the canvas), the visible layers when a guide is drawn.
+
+    A guide such as "Target range" is on screen only. A map that follows the
+    canvas would draw it, so while one is shown the visible layers without it
+    are fixed instead. None stays None otherwise.
+    """
+    if layers is not None:
+        return layers
+    nodes = project.layerTreeRoot().findLayers()
+    if any(node.isVisible() and is_guide(node.layer()) for node in nodes):
+        return visible_layers(project)
+    return None
+
+
 def visible_layers(project):
     """Layers drawn now (their own box and all their groups are on), top to bottom."""
     return [

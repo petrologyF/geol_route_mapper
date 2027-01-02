@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import test_coordinates_and_trials as coords  # noqa: E402  (starts QGIS)
 
-from qgis.core import QgsGeometry, QgsProject, QgsRectangle  # noqa: E402
+from qgis.core import QgsGeometry, QgsProject, QgsRectangle, QgsWkbTypes  # noqa: E402
 from qgis.PyQt import sip  # noqa: E402
 from qgis.PyQt.QtCore import QSettings  # noqa: E402
 
@@ -455,6 +455,20 @@ class TestAreaExport(_AreaCase):
         layer = areas.area_layer("camp", (0, 0, 10, 10), "EPSG:6676", TRIANGLE)
         self.assertAlmostEqual(next(layer.getFeatures()).geometry().area(), 320000.0)
 
+    def test_a_whisker_on_a_saved_outline_is_cut_off(self):
+        # makeValid gives a polygon and a line here; the polygon must stay.
+        spiked = (
+            "Polygon((-43900 27600, -43300 27600, -43300 28000, -43100 28000,"
+            " -43300 28000, -43300 28400, -43900 28400, -43900 27600))"
+        )
+        made = QgsGeometry.fromWkt(spiked).makeValid()
+        self.assertEqual(QgsWkbTypes.flatType(made.wkbType()), QgsWkbTypes.GeometryCollection)
+        layer = areas.area_layer("spur", (0, 0, 10, 10), "EPSG:6676", spiked)
+        geometry = next(layer.getFeatures()).geometry()
+        self.assertTrue(geometry.isGeosValid())
+        self.assertAlmostEqual(geometry.area(), 480000.0)
+        self.assertEqual(geometry.boundingBox(), QgsRectangle(-43900, 27600, -43300, 28400))
+
     def test_the_chosen_area_is_saved_and_added_to_the_map(self):
         from geol_route_mapper.ui import area_library
 
@@ -471,6 +485,59 @@ class TestAreaExport(_AreaCase):
         self.assertIn("north.gpkg", found[0].source())
         self.assertEqual(found[0].featureCount(), 1)
         self.assertEqual(found[0].crs().authid(), "EPSG:6676")
+
+    def _export_as(self, path, choice=None):
+        """Export with the file dialog giving ``path``; a question is answered with ``choice``."""
+        from geol_route_mapper.ui import area_library
+
+        asked = []
+
+        def press(box):
+            asked.append((box.text(), box.defaultButton().text()))
+            [button] = [b for b in box.buttons() if b.text() == choice]
+            button.click()
+
+        with patch.object(area_library.QFileDialog, "getSaveFileName", return_value=(path, "")), \
+                patch.object(area_library.QMessageBox, "exec_", press):
+            self.dock._on_export_area()
+        return asked
+
+    def test_an_added_extension_asks_before_writing_into_a_file_that_exists(self):
+        self.dock.add_area("north", (RECT, "EPSG:6676"), shared=False)
+        path = os.path.join(self.folder, "north")
+        # The file dialog itself asked about "north.gpkg": no second question.
+        self.assertEqual(self._export_as(path + ".gpkg"), [])
+        self.assertEqual(len(QgsProject.instance().mapLayersByName("north")), 1)
+        before = os.path.getmtime(path + ".gpkg")
+        asked = self._export_as(path, "やめる")
+        self.assertEqual(len(asked), 1)
+        self.assertIn("north.gpkg", asked[0][0])
+        self.assertEqual(asked[0][1], "やめる")  # the default is to stop
+        self.assertEqual(os.path.getmtime(path + ".gpkg"), before)
+        self.assertEqual(len(QgsProject.instance().mapLayersByName("north")), 1)
+        self.assertEqual(len(self._export_as(path, "上書きする")), 1)
+        self.assertEqual(len(QgsProject.instance().mapLayersByName("north")), 2)
+
+    def test_an_added_extension_for_a_new_file_asks_nothing(self):
+        self.dock.add_area("north", (RECT, "EPSG:6676"), shared=False)
+        path = os.path.join(self.folder, "north")
+        self.assertEqual(self._export_as(path), [])
+        self.assertTrue(os.path.exists(path + ".gpkg"))
+
+    def test_the_saved_layer_is_added_unticked_so_it_is_not_printed(self):
+        from geol_route_mapper.core import layer_select
+
+        self.dock.add_area("north", (RECT, "EPSG:6676"), shared=False)
+        self._export_as(os.path.join(self.folder, "north.gpkg"))
+        [saved] = QgsProject.instance().mapLayersByName("north")
+        node = QgsProject.instance().layerTreeRoot().findLayer(saved.id())
+        self.assertFalse(node.itemVisibilityChecked())
+        self.assertNotIn(saved, layer_select.visible_layers(QgsProject.instance()))
+        # Tab 3 still offers it, for a person who wants it in the print.
+        self.dock._refresh_export_list()
+        self.assertIn(saved.id(), [layer.id() for _, layer, _ in self.dock._export_entries()])
+        self.dock._check_visible_layers()
+        self.assertNotIn(saved.id(), self.dock._ticked_ids())
 
     def test_no_area_or_cancel_writes_nothing(self):
         from geol_route_mapper.ui import area_library

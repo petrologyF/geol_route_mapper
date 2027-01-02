@@ -23,7 +23,7 @@ from qgis.core import (
     QgsVectorLayer,
     QgsWkbTypes,
 )
-from qgis.PyQt.QtCore import QSettings
+from qgis.PyQt.QtCore import QSettings, QVariant
 
 from .basemap_generator import LEGACY_BASEMAP_GROUP_NAMES
 from .trial_groups import BASEMAP_PREFIX
@@ -55,7 +55,7 @@ def name_error(name):
 
 
 def take_notices():
-    """Messages about values moved aside since the last call; each is given once."""
+    """Messages since the last call (values moved aside, outlines repaired on import); each is given once."""
     notices = list(_notices)
     _notices.clear()
     return notices
@@ -171,7 +171,7 @@ def area_layer(name, extent, authid, polygon_wkt=None):
     """A memory polygon layer holding the area ``name`` in one feature with a "name" column.
 
     The polygon is used when there is one, else the rectangle ``extent``.
-    An outline that crosses itself is repaired.
+    An outline that crosses itself or has a whisker is repaired as on import.
 
     Raises:
         RuntimeError: If no usable shape is left.
@@ -180,7 +180,7 @@ def area_layer(name, extent, authid, polygon_wkt=None):
     if geometry is None or geometry.isNull() or geometry.isEmpty():
         geometry = QgsGeometry.fromRect(QgsRectangle(*extent))
     if not geometry.isGeosValid():
-        geometry = geometry.makeValid().convertToType(QgsWkbTypes.PolygonGeometry, True)
+        geometry = _repaired(geometry)
     if geometry is None or geometry.isNull() or geometry.isEmpty():
         raise RuntimeError(f"調査範囲「{name}」の形が正しくありません。")
     geometry.convertToMultiType()
@@ -200,12 +200,53 @@ def area_layer(name, extent, authid, polygon_wkt=None):
     return layer
 
 
+def _repaired(geometry):
+    """``geometry`` made valid and kept to its polygons, or None when no area is left.
+
+    When a line is left over (a whisker on the outline, parts that overlap...),
+    ``makeValid`` gives a GeometryCollection: its polygons are kept and joined.
+    """
+    fixed = geometry.makeValid()
+    if QgsWkbTypes.flatType(fixed.wkbType()) == QgsWkbTypes.GeometryCollection:
+        polygons = [
+            part for part in fixed.asGeometryCollection()
+            if part.type() == QgsWkbTypes.PolygonGeometry
+        ]
+        fixed = QgsGeometry.unaryUnion(polygons) if polygons else None
+    else:
+        fixed = fixed.convertToType(QgsWkbTypes.PolygonGeometry, True)
+    if fixed is None or fixed.isNull() or fixed.isEmpty() or not fixed.isGeosValid():
+        return None
+    return fixed
+
+
+def _tell_repairs(layer_name, repaired, skipped):
+    parts = []
+    if repaired:
+        parts.append(f"{repaired} 件は直して使い")
+    if skipped:
+        parts.append(f"{skipped} 件は直せないため外し")
+    message = f"「{layer_name}」の形が正しくないポリゴンのうち、{'、'.join(parts)}ました。"
+    _notices.append(message)
+    QgsMessageLog.logMessage(message, tag=LOG_TAG, level=Qgis.Warning)
+
+
+def _name_of(value):
+    """The text of a "name" value; "" when it is NULL or blank (0 is a name too)."""
+    if value is None or (isinstance(value, QVariant) and value.isNull()):
+        return ""
+    return str(value).strip()
+
+
 def areas_from_layer(layer):
     """Areas held by the polygons of ``layer``: ``[(name, extent, authid, wkt), ...]``.
 
     Each polygon becomes one area, named by its "name" column (as written by
-    ``area_layer``) or else "<layer name>_<number>". Holes and extra parts are
-    kept in the WKT.
+    ``area_layer``) or else, when the column is missing, NULL or blank,
+    "<layer name>_<number>". Holes and extra parts are
+    kept in the WKT. An outline that is not valid (crossing itself...) is
+    repaired with ``makeValid``; one that leaves no polygon is skipped. The
+    numbers repaired and skipped are told once (``take_notices``).
 
     Raises:
         RuntimeError: If the layer has no polygons, or its CRS has no EPSG-style
@@ -225,16 +266,26 @@ def areas_from_layer(layer):
         )
     has_name = layer.fields().indexOf("name") >= 0
     found = []
+    repaired = skipped = 0
     for number, feature in enumerate(layer.getFeatures(), start=1):
         geometry = feature.geometry()
         if geometry is None or geometry.isNull() or geometry.isEmpty():
             continue
-        name = str(feature["name"]).strip() if has_name and feature["name"] else ""
+        if not geometry.isGeosValid():
+            geometry = _repaired(geometry)
+            if geometry is None:
+                skipped += 1
+                continue
+            repaired += 1
+        name = _name_of(feature["name"]) if has_name else ""
         box = geometry.boundingBox()
         extent = (box.xMinimum(), box.yMinimum(), box.xMaximum(), box.yMaximum())
         found.append((name or f"{layer.name()}_{number}", extent, authid, geometry.asWkt()))
     if not found:
-        raise RuntimeError(f"「{layer.name()}」にポリゴンがありません。")
+        reason = f"（形が正しくなく直せないもの {skipped} 件）" if skipped else ""
+        raise RuntimeError(f"「{layer.name()}」にポリゴンがありません{reason}。")
+    if repaired or skipped:
+        _tell_repairs(layer.name(), repaired, skipped)
     return found
 
 

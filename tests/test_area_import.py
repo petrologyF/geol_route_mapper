@@ -16,6 +16,7 @@ from qgis.core import (  # noqa: E402
     QgsProject,
     QgsRectangle,
     QgsVectorLayer,
+    QgsWkbTypes,
 )
 
 from geol_route_mapper.core import areas  # noqa: E402
@@ -30,6 +31,21 @@ HOLED_TWO_PARTS = (
     "((-43400 28100, -43100 28100, -43100 28400, -43400 28400, -43400 28100)))"
 )
 SQUARE = "Polygon((-43900 27600, -43100 27600, -43100 28400, -43900 28400, -43900 27600))"
+# Crosses itself at (-43500 28000): two triangles of 160000 m2 once repaired.
+BOWTIE = "Polygon((-43900 27600, -43100 28400, -43100 27600, -43900 28400, -43900 27600))"
+# Every vertex on one line: no area is left to repair.
+FLAT = "Polygon((-43900 27600, -43500 27600, -43100 27600, -43900 27600))"
+# A square (600 x 800 m) whose outline runs out to (-43100 28000) and back
+# along the same line: a whisker.
+SPIKED = (
+    "Polygon((-43900 27600, -43300 27600, -43300 28000, -43100 28000,"
+    " -43300 28000, -43300 28400, -43900 28400, -43900 27600))"
+)
+# Two parts that overlap between X -43500 and -43300: 640000 m2 once joined.
+OVERLAPPING = (
+    "MultiPolygon(((-43900 27600, -43300 27600, -43300 28400, -43900 28400, -43900 27600)),"
+    "((-43500 27600, -43100 27600, -43100 28400, -43500 28400, -43500 27600)))"
+)
 
 
 def _polygons(rows, crs="EPSG:6676", name_field=True, layer_name="areas_in"):
@@ -63,6 +79,77 @@ class TestAreasFromLayer(_AreaCase):
     def test_without_a_name_column_the_layer_name_is_used(self):
         layer = _polygons([(None, SQUARE)], name_field=False, layer_name="camp")
         self.assertEqual(areas.areas_from_layer(layer)[0][0], "camp_1")
+
+    def test_a_name_that_reads_as_false_is_still_used(self):
+        layer = _polygons([("0", SQUARE), ("  ", SQUARE), (None, SQUARE)])
+        names = [entry[0] for entry in areas.areas_from_layer(layer)]
+        self.assertEqual(names, ["0", "areas_in_2", "areas_in_3"])
+
+    def test_a_number_in_the_name_column_is_used_even_when_it_is_zero(self):
+        for kind, value, expected in (("integer", 0, "0"), ("double", 0.0, "0.0")):
+            layer = QgsVectorLayer(f"Polygon?crs=EPSG:6676&field=name:{kind}", "nums", "memory")
+            features = []
+            for name in (value, None):
+                feature = QgsFeature(layer.fields())
+                feature.setGeometry(QgsGeometry.fromWkt(SQUARE))
+                feature["name"] = name
+                features.append(feature)
+            layer.dataProvider().addFeatures(features)
+            names = [entry[0] for entry in areas.areas_from_layer(layer)]
+            self.assertEqual(names, [expected, "nums_2"], kind)
+
+    def test_a_broken_outline_is_repaired_and_one_that_cannot_be_is_left_out(self):
+        layer = _polygons([("ok", SQUARE), ("bow", BOWTIE), ("flat", FLAT)])
+        found = areas.areas_from_layer(layer)
+        self.assertEqual([entry[0] for entry in found], ["ok", "bow"])
+        first = next(layer.getFeatures()).geometry()
+        self.assertEqual(found[0][3], first.asWkt())  # a valid polygon is kept as it is
+        repaired = QgsGeometry.fromWkt(found[1][3])
+        self.assertTrue(repaired.isGeosValid())
+        self.assertAlmostEqual(repaired.area(), 320000.0)
+        self.assertEqual(found[1][1], (-43900.0, 27600.0, -43100.0, 28400.0))
+        notices = areas.take_notices()
+        self.assertEqual(len(notices), 1)
+        self.assertIn("1 件は直して", notices[0])
+        self.assertIn("1 件は直せない", notices[0])
+
+    def _repaired_from_a_collection(self, wkt):
+        """The area found for ``wkt``, after checking that makeValid gives a collection."""
+        layer = _polygons([("ok", SQUARE), ("broken", wkt)])
+        broken = list(layer.getFeatures())[1].geometry()
+        self.assertFalse(broken.isGeosValid())
+        self.assertEqual(
+            QgsWkbTypes.flatType(broken.makeValid().wkbType()), QgsWkbTypes.GeometryCollection
+        )
+        found = areas.areas_from_layer(layer)
+        self.assertEqual([entry[0] for entry in found], ["ok", "broken"])
+        notices = areas.take_notices()
+        self.assertEqual(len(notices), 1)
+        self.assertIn("1 件は直して", notices[0])
+        self.assertNotIn("直せない", notices[0])
+        kept = QgsGeometry.fromWkt(found[1][3])
+        self.assertEqual(kept.type(), QgsWkbTypes.PolygonGeometry)
+        self.assertTrue(kept.isGeosValid())
+        return found[1], kept
+
+    def test_a_whisker_on_the_outline_is_cut_off_and_the_polygon_kept(self):
+        entry, kept = self._repaired_from_a_collection(SPIKED)
+        self.assertAlmostEqual(kept.area(), 480000.0)
+        self.assertEqual(entry[1], (-43900.0, 27600.0, -43300.0, 28400.0))
+
+    def test_overlapping_parts_are_kept_as_one_polygon(self):
+        entry, kept = self._repaired_from_a_collection(OVERLAPPING)
+        self.assertAlmostEqual(kept.area(), 640000.0)
+        self.assertEqual(entry[1], (-43900.0, 27600.0, -43100.0, 28400.0))
+
+    def test_valid_polygons_give_no_notice(self):
+        areas.areas_from_layer(_polygons([("ok", SQUARE), ("holed", HOLED_TWO_PARTS)]))
+        self.assertEqual(areas.take_notices(), [])
+
+    def test_a_layer_of_outlines_that_cannot_be_repaired_is_refused(self):
+        with self.assertRaises(RuntimeError) as raised:
+            areas.areas_from_layer(_polygons([("flat", FLAT)]))
+        self.assertIn("直せない", str(raised.exception))
 
     def test_a_crs_without_an_epsg_code_is_refused_with_a_reason(self):
         crs = QgsCoordinateReferenceSystem.fromProj(
@@ -170,6 +257,16 @@ class TestImportAreas(_AreaCase):
         dialog.assert_not_called()
         self.assertIn("EPSG", bar.pushMessage.call_args[0][1])
         self.assertEqual(areas.list_areas(), [])
+
+    def test_repaired_and_left_out_outlines_are_told_once(self):
+        layer = _polygons([("bow", BOWTIE), ("flat", FLAT)])
+        told = []
+        with patch.object(area_library.QInputDialog, "getItem",
+                          return_value=(area_library.SCOPES[0], True)), \
+                patch.object(area_library, "notify_user", lambda *a, **k: told.append(a[2])):
+            self.dock._import_areas(layer)
+        self.assertEqual(self._names(), ["bow"])
+        self.assertEqual(len([m for m in told if "直して" in m]), 1)
 
     def test_cancel_saves_nothing(self):
         layer = _polygons([("a", SQUARE)])

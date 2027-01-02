@@ -155,7 +155,9 @@ class AreaLibraryMixin:
         )
         load.clicked.connect(self._on_import_area)
         export = QPushButton("出力", parent)
-        export.setToolTip("選んでいる調査範囲をポリゴンとして GeoPackage に保存し、地図に追加します。")
+        export.setToolTip(
+            "選んでいる調査範囲をポリゴンとして GeoPackage に保存し、地図に非表示で追加します。"
+        )
         export.clicked.connect(self._on_export_area)
         # Two rows next to the list, so that the dock stays narrow.
         buttons = QGridLayout()
@@ -339,10 +341,14 @@ class AreaLibraryMixin:
 
     def _confirm_overwrite(self, label):
         """True when the person chooses to replace the area already called ``label``."""
+        return self._ask_overwrite("調査範囲の登録", f"「{label}」は登録済みです。上書きしますか。")
+
+    def _ask_overwrite(self, title, text):
+        """True when the person presses 「上書きする」; 「やめる」 is the default."""
         box = QMessageBox(self)
         box.setIcon(QMessageBox.Question)
-        box.setWindowTitle("調査範囲の登録")
-        box.setText(f"「{label}」は登録済みです。上書きしますか。")
+        box.setWindowTitle(title)
+        box.setText(text)
         overwrite = box.addButton("上書きする", QMessageBox.AcceptRole)
         cancel = box.addButton("やめる", QMessageBox.RejectRole)
         box.setDefaultButton(cancel)
@@ -382,15 +388,30 @@ class AreaLibraryMixin:
             return
         if not path.lower().endswith(".gpkg"):
             path += ".gpkg"
+            # the file dialog asked about the name without the extension, not this one
+            if os.path.exists(path) and not self._ask_overwrite(
+                "調査範囲の出力",
+                f"「{os.path.basename(path)}」はもうあります。上書きしますか。"
+                "同じ名前のレイヤだけを置き換え、ほかのレイヤは残します。",
+            ):
+                return
         try:
             saved = write_layers([area_layer(name, extent, authid, polygon_wkt)], path)
         except RuntimeError as exc:
             notify_user(self.iface, LOG_TAG, str(exc), level=Qgis.Critical)
             return
+        root = QgsProject.instance().layerTreeRoot()
         for layer in saved:
             QgsProject.instance().addMapLayer(layer)
+            # unticked: a copy to share, kept out of the print and the export unless ticked
+            node = root.findLayer(layer.id())
+            if node is not None:
+                node.setItemVisibilityChecked(False)
         notify_user(
-            self.iface, LOG_TAG, f"調査範囲「{name}」を保存しました: {path}", level=Qgis.Success
+            self.iface,
+            LOG_TAG,
+            f"調査範囲「{name}」を保存し、地図に非表示で追加しました: {path}",
+            level=Qgis.Success,
         )
 
     def _on_import_area(self):
@@ -468,6 +489,7 @@ class AreaLibraryMixin:
         except RuntimeError as exc:
             notify_user(self.iface, LOG_TAG, str(exc))
             return []
+        self._tell_area_notices()  # outlines repaired or left out
         scope, accepted = QInputDialog.getItem(
             self, "調査範囲の取り込み", f"{len(found)} 件の保存先:", SCOPES, 0, False
         )

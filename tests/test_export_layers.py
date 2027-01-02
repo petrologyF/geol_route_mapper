@@ -189,6 +189,46 @@ class MbtilesLayersTest(LayerFixture):
         self.assert_failed(result, "invalid_argument")
 
 
+class GuideLeftOutTest(LayerFixture):
+    """The "Target range" guide is on screen only, also when no layers are given."""
+
+    def _guide(self):
+        from geol_route_mapper.core import map_layers
+
+        guide = map_layers.sync_range(
+            "t", "t", QgsGeometry.fromRect(self.dem.extent()), self.dem.crs().authid(), project=self.project
+        )
+        self.assertTrue(self.project.layerTreeRoot().findLayer(guide.id()).isVisible())
+        return guide
+
+    def test_print_without_layers_draws_the_visible_layers_but_not_the_guide(self):
+        from qgis.core import QgsLayoutItemMap
+
+        red, guide = self._square("Red", RED), self._guide()
+        extent = self.dem.extent()
+        box = (extent.xMinimum(), extent.yMinimum(), extent.xMaximum(), extent.yMaximum())
+        layout = print_layout.create_print_layout(self.project, box, self.dem.crs(), "A4", False, 5000)
+        for item in [i for i in layout.items() if isinstance(i, QgsLayoutItemMap)]:
+            drawn = [layer.id() for layer in item.layersToRender()]
+            self.assertIn(red.id(), drawn)
+            self.assertNotIn(guide.id(), drawn)
+        self.assertTrue(self.project.layerTreeRoot().findLayer(guide.id()).isVisible())  # still on screen
+
+    def test_mbtiles_without_layers_draws_the_visible_layers_but_not_the_guide(self):
+        red, guide = self._square("Red", RED), self._guide()
+        root = self.project.layerTreeRoot()
+        seen = {}
+
+        def run(algorithm, params):
+            seen.update({name: root.findLayer(l.id()).isVisible() for name, l in (("red", red), ("guide", guide))})
+            return {"OUTPUT_FILE": params["OUTPUT_FILE"]}
+
+        with patch("geol_route_mapper.core.exporter.processing.run", side_effect=run):
+            export_to_mbtiles(os.path.join(self.out, "g.mbtiles"), self.dem.extent(), self.dem.crs())
+        self.assertEqual(seen, {"red": True, "guide": False})
+        self.assertTrue(root.findLayer(guide.id()).isVisible())  # back on screen
+
+
 class PrintLayoutLayersTest(LayerFixture):
     def _make(self, layers):
         crs = self.dem.crs()
